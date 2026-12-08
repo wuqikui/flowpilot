@@ -1,0 +1,45 @@
+{
+  "suite": "rag_retrieval",
+  "description": "混合检索黄金集：4 篇标准语料上的召回（relevant_docs + top1 关键词）与拒答（域外问题），指标 recall@5 / mrr@5 / refusal_accuracy",
+  "thresholds": {"recall_at_5": 1.0, "mrr": 0.9, "refusal_accuracy": 1.0, "top1_hit_rate": 0.8},
+  "cases": [
+    {
+      "id": "rag-001",
+      "query": "采购金额超过5万元需要谁审批",
+      "relevant_docs": ["采购管理制度"],
+      "top1_must_contain": ["财务负责人"]
+    },
+    {
+      "id": "rag-002",
+      "query": "年假有多少天",
+      "relevant_docs": ["考勤与休假制度"],
+      "top1_must_contain": ["带薪年假"]
+    },
+    {
+      "id": "rag-003",
+      "query": "R740 服务器价格是多少",
+      "relevant_docs": ["服务器报价表"],
+      "top1_must_contain": ["45000"]
+    },
+    {
+      "id": "rag-004",
+      "query": "打印机卡纸怎么办",
+      "relevant_docs": ["打印机手册"],
+      "top1_must_contain": ["卡纸"]
+    },
+    {
+      "id": "rag-005",
+      "query": "病假需要提供什么证明",
+      "relevant_docs": ["考勤与休假制度"],
+      "top1_must_contain": ["医院"]
+    },
+    {
+      "id": "rag-006",
+      "query": "紧急采购可以先执行吗",
+      "relevant_docs": ["采购管理制度"],
+      "top1_must_contain": ["紧急"]
+    },
+    {"id": "rag-101", "query": "量子计算纠错码的实现原理是什么", "expect_refusal": true},
+    {"id": "rag-102", "query": "区块链共识机制的安全性证明", "expect_refusal": true}
+  ]
+}

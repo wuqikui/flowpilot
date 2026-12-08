@@ -1,0 +1,2 @@
+"""Generic alembic script template."""
+

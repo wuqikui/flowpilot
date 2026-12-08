@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.idea/
+.vscode/
+*.log
+
+# Node / Next.js (web console)
+node_modules/
+web/.next/
+web/out/
+*.tsbuildinfo
+.DS_Store
+
+# Generated artifacts
+evals/reports/
+loadtest/reports/

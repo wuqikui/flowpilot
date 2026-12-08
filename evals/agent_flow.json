@@ -1,0 +1,57 @@
+{
+  "suite": "agent_flow",
+  "description": "Agent 端到端黄金集：采购（预算内/超预算挂起 HITL）、知识问答引用、数据查询、寒暄；断言意图/计划工具序列/verdict/最终回答",
+  "thresholds": {"pass_rate": 1.0, "intent_accuracy": 1.0, "plan_tool_accuracy": 1.0},
+  "cases": [
+    {
+      "id": "ag-001",
+      "query": "帮我提交一个采购申请，买2台服务器，单价62000元，技术部",
+      "expect": {
+        "intent": "process_action",
+        "tools": ["query_budget", "__check_budget__", "create_purchase_order"],
+        "verdict": "within_budget",
+        "status": "succeeded",
+        "answer_contains": ["PO-"]
+      }
+    },
+    {
+      "id": "ag-002",
+      "query": "帮我提交一个采购申请，买5台服务器，单价62000元，财务部",
+      "expect": {
+        "intent": "process_action",
+        "interrupted": true,
+        "interrupt_type": "budget_approval"
+      }
+    },
+    {
+      "id": "ag-003",
+      "query": "采购金额超过5万元需要谁审批",
+      "expect": {
+        "intent": "kb_qa",
+        "tools": ["__kb_search__"],
+        "status": "succeeded",
+        "citations_required": true,
+        "answer_contains": ["财务负责人"]
+      }
+    },
+    {
+      "id": "ag-004",
+      "query": "统计一下各部门的采购单总数",
+      "expect": {
+        "intent": "data_query",
+        "tools": ["query_database"],
+        "status": "succeeded",
+        "answer_contains": ["查询完成"]
+      }
+    },
+    {
+      "id": "ag-005",
+      "query": "你好",
+      "expect": {
+        "intent": "chitchat",
+        "status": "succeeded",
+        "answer_contains": ["FlowPilot"]
+      }
+    }
+  ]
+}

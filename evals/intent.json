@@ -1,0 +1,17 @@
+{
+  "suite": "intent",
+  "description": "意图分类黄金集：kb_qa / data_query / process_action / chitchat 四类，覆盖问句标记与强动作词的判别场景",
+  "thresholds": {"accuracy": 0.9},
+  "cases": [
+    {"id": "it-001", "text": "采购金额超过5万元需要谁审批", "expected": "kb_qa"},
+    {"id": "it-002", "text": "年假有多少天", "expected": "kb_qa"},
+    {"id": "it-003", "text": "打印机卡纸怎么办", "expected": "kb_qa"},
+    {"id": "it-004", "text": "请假流程是什么", "expected": "kb_qa"},
+    {"id": "it-005", "text": "帮我提交一个采购申请，买2台服务器", "expected": "process_action"},
+    {"id": "it-006", "text": "我想发起一个报销流程", "expected": "process_action"},
+    {"id": "it-007", "text": "统计一下各部门的采购单总数", "expected": "data_query"},
+    {"id": "it-008", "text": "上个月采购数据汇总", "expected": "data_query"},
+    {"id": "it-009", "text": "你好", "expected": "chitchat"},
+    {"id": "it-010", "text": "谢谢", "expected": "chitchat"}
+  ]
+}

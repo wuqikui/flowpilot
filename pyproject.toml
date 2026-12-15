@@ -19,7 +19,10 @@ dependencies = [
     "pypdf>=5.1",
     "alembic>=1.14",
     "python-multipart>=0.0.17",
-    "mcp>=2.0",
+    "mcp>=2.0,<3",
+    "langgraph>=1.0,<2",
+    "cryptography>=42",
+    "httpx>=0.28",
     "celery[redis]>=5.4",
     "langfuse>=2.50,<3",
     "prometheus-client>=0.21",
@@ -28,8 +31,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3",
-    "pytest-asyncio>=0.24",
-    "httpx>=0.28",
+    "pytest-asyncio>=0.26",
     "ruff>=0.8",
 ]
 

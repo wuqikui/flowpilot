@@ -44,14 +44,34 @@ async def seed_budgets() -> None:
     logger.info("erp_budgets_seeded", count=len(demo))
 
 
+def purchase_total(item: str, quantity: int, unit_price: float, department: str) -> Decimal:
+    if not isinstance(item, str) or not item.strip() or len(item) > 255:
+        raise ValueError("请提供采购物品")
+    if not isinstance(department, str) or not department.strip() or len(department) > 64:
+        raise ValueError("请提供采购部门")
+    if type(quantity) is not int or not 0 < quantity <= 2147483647:
+        raise ValueError("请提供有效的正整数数量")
+    if type(unit_price) not in (int, float, Decimal):
+        raise ValueError("请提供采购单价")
+    price = Decimal(str(unit_price))
+    if not price.is_finite() or not 0 <= price < 10**10 or price != price.quantize(Decimal(".01")):
+        raise ValueError("单价必须为非负金额，最多两位小数")
+    total = price * quantity
+    if total >= 10**12:
+        raise ValueError("采购总金额超出范围")
+    return total
+
+
 async def create_order(
-    item: str, quantity: int, unit_price: float, department: str, created_by: str = "agent"
+    item: str,
+    quantity: int,
+    unit_price: float,
+    department: str,
+    created_by: str = "agent",
+    *,
+    preapproved: bool = False,
 ) -> dict:
-    if quantity <= 0:
-        raise ValueError("quantity must be positive")
-    if unit_price < 0:
-        raise ValueError("unit_price must be non-negative")
-    total = Decimal(str(unit_price)) * quantity
+    total = purchase_total(item, quantity, unit_price, department)
     order = ErpOrder(
         order_no=_gen_order_no(),
         item=item.strip(),
@@ -60,6 +80,7 @@ async def create_order(
         total_amount=total,
         department=department.strip(),
         created_by=created_by,
+        status="approved" if preapproved else "pending_approval",
     )
     factory = get_session_factory()
     async with factory() as session:
@@ -148,11 +169,13 @@ async def approve_order(order_no: str, decision: str) -> dict:
     factory = get_session_factory()
     async with factory() as session:
         result = await session.execute(
-            update(ErpOrder).where(ErpOrder.order_no == order_no).values(status=decision)
+            update(ErpOrder)
+            .where(ErpOrder.order_no == order_no, ErpOrder.status == "pending_approval")
+            .values(status=decision)
         )
         await session.commit()
     if result.rowcount == 0:
-        raise ValueError(f"order {order_no} not found")
+        raise ValueError(f"order {order_no} not found or already decided")
     return {"order_no": order_no, "status": decision}
 
 

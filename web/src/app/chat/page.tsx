@@ -22,14 +22,15 @@ export default function ChatPage() {
   const [activeId, setActiveId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
+  const [loadedId, setLoadedId] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const refreshSessions = useCallback(async () => {
-    const list = await listChatSessions().catch(() => []);
-    setSessions(list.slice().reverse());
-    if (list.length && activeId === null) setActiveId(list[list.length - 1].session_id);
-  }, [activeId]);
+    const list = await listChatSessions("console").catch(() => []);
+    setSessions(list);
+    if (list.length) setActiveId((id) => id ?? list[0].session_id);
+  }, []);
 
   useEffect(() => {
     void refreshSessions();
@@ -37,9 +38,14 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (activeId === null) return;
-    void getChatHistory(activeId)
-      .then(setMessages)
-      .catch(() => setMessages([]));
+    let current = true;
+    setLoadedId(null);
+    setMessages([]);
+    void getChatHistory(activeId, "console")
+      .then((history) => { if (current) setMessages(history); })
+      .catch(() => { if (current) setMessages([]); })
+      .finally(() => { if (current) setLoadedId(activeId); });
+    return () => { current = false; };
   }, [activeId]);
 
   useEffect(() => {
@@ -54,7 +60,7 @@ export default function ChatPage() {
   }
 
   async function send(query: string) {
-    if (!query.trim() || activeId === null || sending) return;
+    if (!query.trim() || activeId === null || activeId !== loadedId || sending) return;
     setSending(true);
     setInput("");
     setMessages((prev) => [...prev, { role: "user", content: query }]);
@@ -100,6 +106,7 @@ export default function ChatPage() {
         <div className="flex items-center gap-2">
           {sessions.length > 0 && (
             <select
+              disabled={sending}
               value={activeId ?? ""}
               onChange={(e) => setActiveId(Number(e.target.value))}
               className="text-sm px-2.5 py-1.5 rounded-md border border-slate-300 bg-white"
@@ -113,6 +120,7 @@ export default function ChatPage() {
             </select>
           )}
           <button
+            disabled={sending}
             onClick={() => void newSession()}
             className="px-3 py-1.5 text-sm rounded-md bg-slate-900 text-white hover:bg-slate-700"
           >
@@ -126,7 +134,7 @@ export default function ChatPage() {
           <button
             key={q}
             onClick={() => void send(q)}
-            disabled={activeId === null || sending}
+            disabled={activeId === null || activeId !== loadedId || sending}
             className="px-3 py-1.5 text-xs rounded-full border border-slate-300 text-slate-600 hover:bg-slate-200 disabled:opacity-40"
           >
             {q}
@@ -189,12 +197,12 @@ export default function ChatPage() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={activeId === null ? "请先新建会话" : "输入问题，回车发送…"}
-            disabled={activeId === null || sending}
+            disabled={activeId === null || activeId !== loadedId || sending}
             className="flex-1 text-sm px-3 py-2 rounded-md border border-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-50"
           />
           <button
             type="submit"
-            disabled={activeId === null || sending || !input.trim()}
+            disabled={activeId === null || activeId !== loadedId || sending || !input.trim()}
             className="px-4 py-2 text-sm rounded-md bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-40"
           >
             {sending ? "…" : "发送"}

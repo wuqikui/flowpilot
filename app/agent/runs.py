@@ -1,28 +1,34 @@
 """Agent run persistence (agent_runs audit table)."""
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
+from sqlalchemy.exc import IntegrityError
 
-from app.core.logging import get_logger
 from app.db.mysql import get_session_factory
 from app.db.ops_models import AgentRun
 
-logger = get_logger(__name__)
+
+class DuplicateThread(ValueError):
+    pass
+
+
+async def start_run(thread_id: str, query: str) -> None:
+    # Reserve the unique thread before any tool can write an order.
+    async with get_session_factory()() as session:
+        session.add(AgentRun(thread_id=thread_id, query=query, status="running", final_answer=""))
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            if exc.orig.args[0] == 1062:
+                raise DuplicateThread("thread_id already used") from exc
+            raise
 
 
 async def record_run(result: dict) -> None:
-    factory = get_session_factory()
-    async with factory() as session:
-        exists = (
-            await session.execute(
-                select(AgentRun).where(AgentRun.thread_id == result["thread_id"])
-            )
-        ).scalar_one_or_none()
-        if exists is not None:
-            return  # checkpointer resumed the same thread; keep the first record
-        session.add(
-            AgentRun(
-                thread_id=result["thread_id"],
-                query=result["query"],
+    async with get_session_factory()() as session:
+        await session.execute(
+            update(AgentRun)
+            .where(AgentRun.thread_id == result["thread_id"], AgentRun.status == "running")
+            .values(
                 intent=result.get("intent", {}).get("intent", ""),
                 plan=result.get("plan", {}),
                 steps_trace=result.get("trace", []),
@@ -32,7 +38,6 @@ async def record_run(result: dict) -> None:
             )
         )
         await session.commit()
-    logger.info("agent_run_recorded", thread_id=result["thread_id"], status=result["status"])
 
 
 async def list_runs(limit: int = 20) -> list[dict]:
@@ -40,7 +45,7 @@ async def list_runs(limit: int = 20) -> list[dict]:
     async with factory() as session:
         rows = (
             await session.scalars(
-                select(AgentRun).order_by(desc(AgentRun.id)).limit(min(limit, 100))
+                select(AgentRun).order_by(desc(AgentRun.id)).limit(max(1, min(limit, 100)))
             )
         ).all()
     return [

@@ -52,7 +52,10 @@ async def ingest_file(
     title: str | None = Form(None),
     doc_type: str = Form("policy"),
 ) -> dict:
-    data = await file.read()
+    max_bytes = 10 * 1024 * 1024
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail="file exceeds 10 MiB")
     try:
         result = await service.ingest_document(
             title=title or file.filename or "untitled",
@@ -79,6 +82,8 @@ async def delete_document(document_id: int) -> dict:
 
 @router.get("/search", response_model=SearchResponse)
 async def search(query: str, top_k: int | None = None) -> SearchResponse:
+    if top_k is not None and not 1 <= top_k <= 100:
+        raise HTTPException(status_code=422, detail="top_k must be between 1 and 100")
     if not query.strip():
         raise HTTPException(status_code=422, detail="query must not be empty")
     result = await service.search(query, top_k=top_k)

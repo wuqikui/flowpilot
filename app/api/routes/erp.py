@@ -1,23 +1,26 @@
 """Simulated ERP REST API (stand-in for a real enterprise OA/ERP system)."""
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from app.tools import erp
 
 router = APIRouter(prefix="/erp", tags=["erp"])
 
 
+class OrderRequest(BaseModel):
+    item: str = Field(min_length=1, max_length=255)
+    quantity: int = Field(strict=True, gt=0, le=2147483647)
+    unit_price: float = Field(strict=True, ge=0, allow_inf_nan=False)
+    department: str = Field(min_length=1, max_length=64)
+    created_by: str = Field("api", min_length=1, max_length=64)
+
+
 @router.post("/orders")
-async def create_order(body: dict) -> dict:
+async def create_order(body: OrderRequest) -> dict:
     try:
-        return await erp.create_order(
-            item=body["item"],
-            quantity=int(body["quantity"]),
-            unit_price=float(body["unit_price"]),
-            department=body["department"],
-            created_by=body.get("created_by", "api"),
-        )
-    except (KeyError, ValueError) as exc:
+        return await erp.create_order(**body.model_dump())
+    except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
@@ -42,7 +45,7 @@ async def get_order(order_no: str) -> dict:
 @router.post("/orders/{order_no}/approval")
 async def approve_order(order_no: str, body: dict) -> dict:
     try:
-        return await erp.approve_order(order_no, decision=body.get("decision", ""))
+        return await erp.approve_order(order_no, decision=str(body.get("decision", "")))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

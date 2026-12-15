@@ -1,6 +1,7 @@
 """Agent API: run the multi-agent graph and inspect run history."""
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -13,7 +14,12 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 
 class AgentRunRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
-    thread_id: str | None = None
+    thread_id: str | None = Field(None, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+class ApprovalDecision(BaseModel):
+    decision: Literal["approved", "rejected"]
+    decided_by: str = Field("reviewer", min_length=1, max_length=64)
 
 
 @router.post("/run")
@@ -22,12 +28,12 @@ async def run(body: AgentRunRequest) -> dict:
     try:
         # run_agent persists the run itself (agent_runs audit table).
         return await run_agent(body.query, thread_id)
-    except Exception as exc:  # graph-level failure (bug, not tool error)
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except agent_runs.DuplicateThread as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.post("/approvals/{thread_id}/decision")
-async def decide_approval(thread_id: str, body: dict) -> dict:
+async def decide_approval(thread_id: str, body: ApprovalDecision) -> dict:
     """Human decision on a budget-interrupt: resume the suspended graph.
 
     approved -> the order is created with status 'approved';
@@ -38,25 +44,30 @@ async def decide_approval(thread_id: str, body: dict) -> dict:
     from app.agent import approvals
     from app.agent.graph import _get_compiled
     from app.agent.state import RunStatus
-    from app.tasks.notifications import notify_approval_decided
+    from app.tasks.notifications import enqueue_notification, notify_approval_decided
 
-    decision = body.get("decision", "")
-    if decision not in {"approved", "rejected"}:
-        raise HTTPException(status_code=422, detail="decision must be 'approved' or 'rejected'")
-    decided_by = body.get("decided_by", "reviewer")
+    decision, decided_by = body.decision, body.decided_by
+    graph = _get_compiled()
+    config = {"configurable": {"thread_id": thread_id}}
+    snapshot = await graph.aget_state(config)
+    if not snapshot.interrupts:
+        raise HTTPException(status_code=409, detail="当前进程无可恢复的审批断点")
 
     try:
         await approvals.record_decision(thread_id, decision, decided_by)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    final_state = await _get_compiled().ainvoke(
+    final_state = await graph.ainvoke(
         Command(resume={"decision": decision, "decided_by": decided_by}),
-        config={"configurable": {"thread_id": thread_id}},
+        config=config,
     )
     status = final_state.get("status", RunStatus.FAILED)
     final_answer = final_state.get("final_answer", "")
-    await approvals.update_run_after_resume(thread_id, status, final_answer)
+    await approvals.update_run_after_resume(
+        thread_id, status, final_answer, final_state.get("trace", [])
+    )
+    await graph.checkpointer.adelete_thread(thread_id)
 
     order_entry = next(
         (
@@ -67,7 +78,7 @@ async def decide_approval(thread_id: str, body: dict) -> dict:
         None,
     )
     order_no = (order_entry or {}).get("data", {}).get("order_no")
-    notify_approval_decided.delay(thread_id, decision, order_no)
+    await enqueue_notification(notify_approval_decided, thread_id, decision, order_no)
 
     return {
         "thread_id": thread_id,

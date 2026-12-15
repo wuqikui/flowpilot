@@ -120,6 +120,14 @@ async def test_purchase_over_budget_via_api_audits_needs_human(agent_env):
         )
         assert decided.status_code == 200, decided.text
         assert decided.json()["order_no"], "approved run must create an order"
+        runs = client.get("/api/v1/agent/runs").json()
+        audited = next(r for r in runs if r["thread_id"] == thread_id)
+        assert audited["trace"][-1]["data"]["order_no"] == decided.json()["order_no"]
+        assert audited["status"] == "succeeded"
+        duplicate = client.post(
+            "/api/v1/agent/run", json={"query": "你好", "thread_id": thread_id}
+        )
+        assert duplicate.status_code == 409
 
     request = await approvals.get_request(thread_id)
     assert request["status"] == "approved"

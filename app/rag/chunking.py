@@ -31,6 +31,8 @@ class _Section:
 
 def _split_by_size(text: str, size: int, overlap: int) -> list[str]:
     """Recursive character split with separators tuned for Chinese text."""
+    if not 0 <= overlap < size:
+        raise ValueError("chunk overlap must be nonnegative and smaller than chunk size")
     separators = ["\n\n", "\n", "。", "；", ";", ".", " "]
     if len(text) <= size:
         return [text.strip()] if text.strip() else []
@@ -56,7 +58,12 @@ def _split_by_size(text: str, size: int, overlap: int) -> list[str]:
             current = candidate
     if current.strip():
         chunks.append(current.strip())
-    return [c for c in chunks if c]
+    return [
+        part.strip()
+        for chunk in chunks
+        for start in range(0, max(1, len(chunk) - overlap), size - overlap)
+        if (part := chunk[start : start + size]).strip()
+    ]
 
 
 def _split_markdown_sections(text: str) -> list[_Section]:

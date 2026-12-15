@@ -43,7 +43,7 @@ async def list_sessions(user_id: str | None = None) -> list[dict]:
     factory = get_session_factory()
     async with factory() as session:
         stmt = select(ChatSession).order_by(desc(ChatSession.updated_at))
-        if user_id:
+        if user_id is not None:
             stmt = stmt.where(ChatSession.user_id == user_id)
         rows = (await session.scalars(stmt)).all()
     return [
@@ -55,6 +55,14 @@ async def list_sessions(user_id: str | None = None) -> list[dict]:
         }
         for r in rows
     ]
+
+
+async def session_exists(session_id: int, user_id: str) -> bool:
+    async with get_session_factory()() as session:
+        stmt = select(ChatSession.id).where(
+            ChatSession.id == session_id, ChatSession.user_id == user_id
+        )
+        return await session.scalar(stmt) is not None
 
 
 async def delete_session(session_id: int) -> bool:

@@ -5,17 +5,13 @@ Graph topology::
     START -> plan -> execute -(more steps?)-> execute
                      execute -(done)-> review -> END
 
-- executor runs ONE step per super-step; failed steps retry with exponential
-  backoff (default 3 attempts) before the step is marked failed.
-- reviewer inspects the trace: purchase totals are compared against the
-  remaining budget from the query_budget step; over-budget runs are flagged
-  needs_human (the R6 HITL hook-point).
-- checkpointer (InMemorySaver in R5) keeps per-thread state so runs are
-  resumable/inspectable — R6 swaps in a persistent saver for human approval.
+Failed steps stop execution. Only read operations are retried. Budget approvals
+resume from process-local checkpoints.
 """
 
 import asyncio
 import time
+from decimal import Decimal
 
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -24,6 +20,7 @@ from langgraph.types import interrupt
 from app.agent.planner import get_planner
 from app.agent.state import AgentState, RunStatus, StepResult
 from app.core.logging import get_logger
+from app.tools.erp import purchase_total
 from app.tools.registry import build_default_registry, execute_tool
 
 logger = get_logger(__name__)
@@ -44,6 +41,12 @@ async def plan_node(state: AgentState) -> dict:
         intent=plan.intent,
         steps=len(plan.steps),
     )
+    if entities := extras.get("entities"):
+        try:
+            purchase_total(**{k: v for k, v in entities.items() if k != "missing"})
+        except ValueError as exc:
+            extras["unsupported_reason"] = str(exc)
+            plan.steps.clear()
     return {
         "intent": {"intent": plan.intent},
         "plan": plan.as_dict(),
@@ -54,7 +57,7 @@ async def plan_node(state: AgentState) -> dict:
     }
 
 
-def _args_from_entities(state: AgentState, args: dict) -> dict:
+def _args_from_entities(state: AgentState) -> dict:
     """Fill template args from extracted entities (budget numbers are NOT
     passed to tools — the reviewer reads them from the trace)."""
     entities = state.get("extras", {}).get("entities", {})
@@ -88,36 +91,36 @@ async def _run_budget_gate(state: AgentState) -> dict:
     """HITL budget gate: auto-approve within budget; interrupt for human
     decision when the purchase total exceeds the remaining budget."""
     from app.agent import approvals
-    from app.tasks.notifications import notify_approval_created
+    from app.tasks.notifications import enqueue_notification, notify_approval_created
 
     entities = state.get("extras", {}).get("entities", {})
-    quantity = int(entities.get("quantity") or 0)
-    unit_price = float(entities.get("unit_price") or 0)
-    total = quantity * unit_price
-
-    remaining = 0.0
-    for entry in reversed(state.get("trace") or []):
-        if entry.get("tool") == "query_budget" and entry.get("ok"):
-            remaining = float(entry["data"].get("remaining", 0))
-            break
-
+    amount = purchase_total(**_args_from_entities(state))
+    total = float(amount)
+    budget = next(
+        (e for e in reversed(state.get("trace", [])) if e["tool"] == "query_budget" and e["ok"]),
+        None,
+    )
+    if budget is None or "remaining" not in budget["data"]:
+        return {"ok": False, "error": {"message": "未获得部门预算"}}
+    remaining = budget["data"]["remaining"]
     data: dict = {"total": total, "remaining": remaining, "decision": "auto"}
-    if total <= remaining:
+    if amount <= Decimal(str(remaining)):
         return {"ok": True, "data": data}
 
     # Over budget: persist a pending approval, notify asynchronously (Celery),
     # then suspend the graph on the checkpointer until a human decides.
     from app.observability.metrics import HITL_INTERRUPTS
 
-    HITL_INTERRUPTS.inc()
-    await approvals.create_pending(
+    created = await approvals.create_pending(
         thread_id=state["thread_id"],
         query=state["query"],
         entities=entities,
         total=total,
         remaining=remaining,
     )
-    notify_approval_created.delay(state["thread_id"], total, remaining)
+    if created:
+        HITL_INTERRUPTS.inc()
+        await enqueue_notification(notify_approval_created, state["thread_id"], total, remaining)
     decision_payload = interrupt(
         {
             "type": "budget_approval",
@@ -146,7 +149,7 @@ async def execute_node(state: AgentState) -> dict:
     step = steps[index]
     args = dict(step.get("args", {}))
     if args.pop("__from_entities__", False):
-        args = _args_from_entities(state, args)
+        args = _args_from_entities(state)
 
     started = time.perf_counter()
     from app.observability import get_tracer
@@ -164,41 +167,24 @@ async def execute_node(state: AgentState) -> dict:
     elif step["tool"] == "__check_budget__":
         attempts = 1
         result = await _run_budget_gate(state)
-    elif step["tool"] == "create_purchase_order":
-        gate = _latest_gate(state)
-        if gate and gate.get("decision") == "rejected":
-            # Human rejected: skip order creation entirely.
-            attempts = 1
-            result = {
-                "ok": True,
-                "data": {"skipped": True, "reason": "采购申请被人工否决，未创建订单"},
-            }
+    else:
+        write = step["tool"] == "create_purchase_order"
+        decision = (_latest_gate(state) or {}).get("decision") if write else None
+        attempts = 1
+        if write and decision == "rejected":
+            result = {"ok": True, "data": {"skipped": True, "reason": "采购申请被人工否决"}}
+        elif write and decision not in {"auto", "approved"}:
+            result = {"ok": False, "error": {"message": "缺少有效的预算审批结果"}}
         else:
-            registry = build_default_registry()
-            attempts = 0
-            result: dict = {"ok": False, "error": {"type": "NotRun", "message": ""}}
-            while attempts < _MAX_ATTEMPTS:
-                attempts += 1
+            registry = build_default_registry(preapproved=decision == "approved")
+            # Retrying a write after an uncertain commit can duplicate an order.
+            limit = 1 if write else _MAX_ATTEMPTS
+            for attempts in range(1, limit + 1):
                 result = await execute_tool(registry, step["tool"], args, caller="agent")
                 if result.get("ok"):
                     break
-                await asyncio.sleep(min(0.1 * (2 ** (attempts - 1)), 0.4))
-            # Human pre-approved the amount: reflect it on the ERP order.
-            if result.get("ok") and gate and gate.get("decision") == "approved":
-                from app.tools import erp
-
-                await erp.approve_order(result["data"]["order_no"], "approved")
-                result["data"]["status"] = "approved"
-    else:
-        registry = build_default_registry()
-        attempts = 0
-        result: dict = {"ok": False, "error": {"type": "NotRun", "message": ""}}
-        while attempts < _MAX_ATTEMPTS:
-            attempts += 1
-            result = await execute_tool(registry, step["tool"], args, caller="agent")
-            if result.get("ok"):
-                break
-            await asyncio.sleep(min(0.1 * (2 ** (attempts - 1)), 0.4))
+                if attempts < limit:
+                    await asyncio.sleep(0.1 * 2 ** (attempts - 1))
 
     entry = StepResult(
         tool=step["tool"],
@@ -233,6 +219,8 @@ def _latest_gate(state: AgentState) -> dict | None:
 
 
 def route_after_execute(state: AgentState) -> str:
+    if state.get("trace") and not state["trace"][-1]["ok"]:
+        return "review"
     steps = state.get("plan", {}).get("steps", [])
     if state.get("step_index", 0) < len(steps):
         return "execute"
@@ -247,12 +235,16 @@ async def review_node(state: AgentState) -> dict:
 
     review: dict = {"failed_steps": [f["tool"] for f in failed]}
 
-    if failed:
+    if reason := extras.get("unsupported_reason"):
+        status = RunStatus.FAILED
+        review["verdict"] = "invalid_request"
+        answer = reason
+    elif failed:
         status = RunStatus.FAILED
         first_error = failed[0].get("error") or "unknown error"
         attempts = failed[0].get("attempts", 1)
         answer = (
-            f"任务执行失败：{failed[0]['tool']} 步骤出错（{first_error}），已重试 {attempts} 次。"
+            f"任务执行失败：{failed[0]['tool']} 步骤出错（{first_error}），共尝试 {attempts} 次。"
         )
         review["verdict"] = "failed"
     elif entities and "item" in entities:
@@ -277,16 +269,16 @@ async def review_node(state: AgentState) -> dict:
                 status = RunStatus.SUCCEEDED
                 review["verdict"] = "human_approved"
                 answer = (
-                    f"采购单 {order_no} 已在人工批准后创建（金额 {total:.0f} 元，"
-                    f"超出部门剩余预算 {remaining:.0f} 元），状态直接置为已批准。"
+                    f"采购单 {order_no} 已在人工批准后创建（金额 {total:.2f} 元，"
+                    f"超出部门剩余预算 {remaining:.2f} 元），状态直接置为已批准。"
                 )
             else:
                 status = RunStatus.SUCCEEDED
                 review["verdict"] = "within_budget"
                 answer = (
                     f"采购单 {order_no} 已创建并提交审批：{entities.get('item')} × "
-                    f"{entities.get('quantity')}，总金额 {total:.0f} 元，"
-                    f"部门剩余预算 {remaining:.0f} 元。"
+                    f"{entities.get('quantity')}，总金额 {total:.2f} 元，"
+                    f"部门剩余预算 {remaining:.2f} 元。"
                 )
     else:
         # kb_qa / data_query / chitchat answers from the last step
@@ -330,6 +322,21 @@ def build_agent_graph(checkpointer: InMemorySaver | None = None):
 
 
 async def run_agent(query: str, thread_id: str) -> dict:
+    from app.agent import runs
+
+    await runs.start_run(thread_id, query)
+    try:
+        result = await _invoke(query, thread_id)
+    except Exception:
+        await runs.record_run({"thread_id": thread_id, "status": RunStatus.FAILED})
+        raise
+    await runs.record_run(result)
+    if result["status"] != RunStatus.NEEDS_HUMAN:
+        await _get_compiled().checkpointer.adelete_thread(thread_id)
+    return result
+
+
+async def _invoke(query: str, thread_id: str) -> dict:
     started = time.perf_counter()
     from app.observability import get_tracer
     from app.observability.metrics import AGENT_RUNS
@@ -369,10 +376,6 @@ async def run_agent(query: str, thread_id: str) -> dict:
     run_trace.end()
     status_value = getattr(result["status"], "value", result["status"])
     AGENT_RUNS.labels(status=str(status_value)).inc()
-    # Every run is audited here so no caller can forget (observability).
-    from app.agent import runs as agent_runs
-
-    await agent_runs.record_run(result)
     return result
 
 

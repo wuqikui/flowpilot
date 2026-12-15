@@ -3,9 +3,11 @@
 import hashlib
 from dataclasses import dataclass
 
+from redis.exceptions import RedisError
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 
+from app.cache.semantic import get_semantic_cache
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.db.kb_models import Chunk as ChunkModel
@@ -27,6 +29,13 @@ class IngestResult:
     document_id: int
     chunk_count: int
     warnings: list[str]
+
+
+async def _invalidate_answers() -> None:
+    try:
+        await get_semantic_cache().invalidate_all()
+    except RedisError:
+        logger.exception("cache_invalidation_failed")
 
 
 async def ingest_document(
@@ -96,6 +105,7 @@ async def ingest_document(
                 )
             )
         await session.commit()
+        await _invalidate_answers()
         logger.info("ingest_done", document_id=document.id, chunks=len(chunks))
         return IngestResult(
             document_id=document.id, chunk_count=len(chunks), warnings=parsed.warnings
@@ -109,6 +119,8 @@ async def delete_document(document_id: int) -> bool:
             sql_delete(DocumentModel).where(DocumentModel.id == document_id)
         )
         await session.commit()
+        if result.rowcount:
+            await _invalidate_answers()
         return result.rowcount > 0
 
 
@@ -193,6 +205,7 @@ async def truncate_all() -> None:
         await conn.execute(
             sql_text("TRUNCATE kb_chunks, kb_documents RESTART IDENTITY CASCADE")
         )
+    await _invalidate_answers()
     logger.warning("kb_truncated")
 
 

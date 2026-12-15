@@ -108,7 +108,7 @@ class AgentRun(OpsBase):
     steps_trace: Mapped[dict] = mapped_column(JSON, default=list)
     # succeeded | failed | needs_human
     status: Mapped[str] = mapped_column(
-        Enum("succeeded", "failed", "needs_human", name="agent_run_status")
+        Enum("succeeded", "failed", "needs_human", "running", name="agent_run_status")
     )
     final_answer: Mapped[str] = mapped_column(Text)
     duration_ms: Mapped[float] = mapped_column(Numeric(10, 1), default=0)

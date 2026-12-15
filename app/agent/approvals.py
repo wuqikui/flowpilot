@@ -18,7 +18,7 @@ async def create_pending(
     entities: dict,
     total: float,
     remaining: float,
-) -> None:
+) -> bool:
     """Persist a pending approval request (idempotent per thread)."""
     factory = get_session_factory()
     async with factory() as session:
@@ -28,7 +28,7 @@ async def create_pending(
             )
         ).scalar_one_or_none()
         if exists is not None:
-            return
+            return False
         session.add(
             ApprovalRequest(
                 thread_id=thread_id,
@@ -43,6 +43,7 @@ async def create_pending(
         )
         await session.commit()
     logger.info("approval_pending_created", thread_id=thread_id, total=total, remaining=remaining)
+    return True
 
 
 async def record_decision(thread_id: str, decision: str, decided_by: str) -> dict:
@@ -54,7 +55,9 @@ async def record_decision(thread_id: str, decision: str, decided_by: str) -> dic
     async with factory() as session:
         request = (
             await session.execute(
-                select(ApprovalRequest).where(ApprovalRequest.thread_id == thread_id)
+                select(ApprovalRequest)
+                .where(ApprovalRequest.thread_id == thread_id)
+                .with_for_update()
             )
         ).scalar_one_or_none()
         if request is None:
@@ -130,13 +133,15 @@ async def get_request(thread_id: str) -> dict | None:
     }
 
 
-async def update_run_after_resume(thread_id: str, status: str, final_answer: str) -> None:
+async def update_run_after_resume(
+    thread_id: str, status: str, final_answer: str, trace: list[dict]
+) -> None:
     """Mirror the resumed outcome into the agent_runs audit row."""
     factory = get_session_factory()
     async with factory() as session:
         await session.execute(
             update(AgentRun)
             .where(AgentRun.thread_id == thread_id)
-            .values(status=status, final_answer=final_answer)
+            .values(status=status, final_answer=final_answer, steps_trace=trace)
         )
         await session.commit()

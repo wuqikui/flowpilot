@@ -53,6 +53,13 @@ async def chat_env():
         await SemanticCache().invalidate_all()
 
     await _clean()
+    from app.rag.service import ingest_document
+    from tests.test_integration_rag import POLICY_PROCUREMENT
+
+    await ingest_document(
+        title="采购管理制度", doc_type="policy", filename="procurement.md",
+        data=POLICY_PROCUREMENT.encode(),
+    )
     yield
     await close_engine()
 

@@ -15,9 +15,6 @@ from typing import Protocol
 import httpx
 
 from app.core.config import get_settings
-from app.core.logging import get_logger
-
-logger = get_logger(__name__)
 
 
 class EmbeddingProvider(Protocol):
@@ -83,12 +80,7 @@ class OpenAICompatibleEmbedder:
     async def embed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        vectors = await self._request(texts)
-        if len(vectors) != len(texts):
-            raise ValueError(
-                f"embedding API returned {len(vectors)} vectors for {len(texts)} inputs"
-            )
-        return vectors
+        return await self._request(texts)
 
     async def embed_query(self, text: str) -> list[float]:
         return (await self._request([text]))[0]
@@ -104,10 +96,10 @@ class OpenAICompatibleEmbedder:
             payload = resp.json()
         data = sorted(payload["data"], key=lambda item: item["index"])
         vectors = [item["embedding"] for item in data]
-        if vectors and len(vectors[0]) != self.dim:
-            logger.warning(
-                "embedding_dim_mismatch", expected=self.dim, actual=len(vectors[0])
-            )
+        if [item["index"] for item in data] != list(range(len(texts))):
+            raise ValueError("embedding API returned incomplete or duplicate results")
+        if any(len(vector) != self.dim for vector in vectors):
+            raise ValueError("embedding dimension mismatch")
         return vectors
 
 

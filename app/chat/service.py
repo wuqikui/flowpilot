@@ -21,8 +21,7 @@ _CHITCHAT_REPLIES = {
 }
 
 _ACTION_NOT_READY = (
-    "流程操作能力（审批/提交等）将在工作流模块上线后可用，"
-    "目前我可以帮你查询相关制度，例如「{query}的规定是什么」。"
+    "请前往「Agent 运行」提交采购申请。对话页仅支持制度问答，不执行流程操作。"
 )
 
 
@@ -74,10 +73,10 @@ async def handle_message(session_id: int, query: str, user_id: str = "anonymous"
     }
 
     if intent.intent == IntentType.CHITCHAT:
-        answer = _CHITCHAT_REPLIES.get("你好", _CHITCHAT_REPLIES["你好"])
+        answer = _CHITCHAT_REPLIES["你好"]
         payload["refused"] = False
     elif intent.intent == IntentType.PROCESS_ACTION:
-        answer = _ACTION_NOT_READY.format(query=rewrite.rewritten)
+        answer = _ACTION_NOT_READY
         payload["refused"] = False
     else:
         cache = get_semantic_cache()
@@ -120,6 +119,5 @@ async def handle_message(session_id: int, query: str, user_id: str = "anonymous"
 
 async def ensure_session(session_id: int, user_id: str) -> None:
     """Raise if the session does not exist (ownership check arrives with auth)."""
-    sessions = await chat_session.list_sessions(user_id=user_id)
-    if all(s["session_id"] != session_id for s in sessions):
+    if not await chat_session.session_exists(session_id, user_id):
         raise ValueError(f"session {session_id} not found for user {user_id}")

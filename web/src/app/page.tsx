@@ -62,7 +62,7 @@ export default function DashboardPage() {
         <div>
           <h1 className="text-2xl font-bold">平台总览</h1>
           <p className="text-sm text-slate-500 mt-1">
-            一句话 → 意图识别 → Agent 拆解 → RAG / Text2SQL / 采购 → HITL 审批 → ERP
+            一句话 → 意图识别 → Agent 拆解 → RAG / 订单统计 / 采购 → HITL 审批 → ERP
           </p>
         </div>
         <button
@@ -98,7 +98,7 @@ export default function DashboardPage() {
         </div>
         {runs.length === 0 ? (
           <div className="px-5 py-8 text-sm text-slate-400">
-            暂无运行记录，去「对话演示」提交一个采购申请试试。
+            暂无运行记录，去「Agent 运行」提交一个采购申请试试。
           </div>
         ) : (
           <table className="w-full text-sm">

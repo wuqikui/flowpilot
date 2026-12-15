@@ -88,8 +88,8 @@ export const createChatSession = (body: { user_id: string; title?: string }) =>
 export const listChatSessions = (userId?: string) =>
   request<ChatSession[]>(`/chat/sessions${userId ? `?user_id=${encodeURIComponent(userId)}` : ""}`);
 
-export const getChatHistory = (sessionId: number) =>
-  request<ChatMessage[]>(`/chat/sessions/${sessionId}/history`);
+export const getChatHistory = (sessionId: number, userId = "anonymous") =>
+  request<ChatMessage[]>(`/chat/sessions/${sessionId}/history?user_id=${encodeURIComponent(userId)}`);
 
 export function postChatMessage(body: {
   session_id: number;

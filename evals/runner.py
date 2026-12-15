@@ -451,6 +451,15 @@ async def run_eval(
     update_baseline: bool = False,
 ) -> dict:
     """Run the requested suites end-to-end and return the report dict."""
+    import os
+
+    if set(suites) & {"agent_flow", "rag_retrieval"} and os.getenv(
+        "FLOWPILOT_ALLOW_TEST_RESET"
+    ) != "1":
+        raise RuntimeError(
+            "RAG/Agent evaluation resets data. Use disposable databases and set "
+            "FLOWPILOT_ALLOW_TEST_RESET=1."
+        )
     judge = get_judge(judge_name)
     results: dict[str, SuiteResult] = {}
     for name in suites:

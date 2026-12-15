@@ -30,6 +30,8 @@ class RuleBasedPlanner:
         intent = await self._classifier.classify(query)
 
         if intent.intent == IntentType.PROCESS_ACTION and ("采购" in query or "购买" in query):
+            if any(word in query for word in ("取消", "撤销", "不要", "别买", "不买", "拒绝")):
+                return Plan(intent=intent.intent), {"unsupported_reason": "未发起采购申请"}
             entities = await self._extractor.extract_purchase(query)
             plan = Plan(
                 intent=intent.intent,
@@ -60,7 +62,7 @@ class RuleBasedPlanner:
                 rationale="检测到流程操作意图，但当前仅支持采购流程",
                 steps=[],
             )
-            return plan, {"unsupported_reason": "only purchase process supported in R5"}
+            return plan, {"unsupported_reason": "当前流程操作仅支持采购申请"}
 
         if intent.intent == IntentType.DATA_QUERY:
             plan = Plan(

@@ -100,11 +100,11 @@ def test_middleware_counts_route_and_excludes_probes(client):
     from app.observability.metrics import HTTP_REQUESTS
 
     before = _counter_sample(
-        HTTP_REQUESTS, method="GET", path="/api/v1/chat/sessions", status="200"
+        HTTP_REQUESTS, method="GET", path="/api/v1/tools", status="200"
     )
-    client.get("/api/v1/chat/sessions?user_id=metrics-probe")
+    client.get("/api/v1/tools")
     after = _counter_sample(
-        HTTP_REQUESTS, method="GET", path="/api/v1/chat/sessions", status="200"
+        HTTP_REQUESTS, method="GET", path="/api/v1/tools", status="200"
     )
     assert after == before + 1
 

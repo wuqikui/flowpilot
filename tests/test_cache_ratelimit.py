@@ -91,3 +91,14 @@ async def test_rate_limit_raises_after_quota(monkeypatch):
             await ratelimit.check_rate_limit(client)
     finally:
         get_settings.cache_clear()
+
+
+async def test_inflight_answer_cannot_repopulate_after_invalidation():
+    from app.cache.semantic import SemanticCache
+
+    await _clean_cache()
+    request = SemanticCache()
+    assert await request.get("question") is None
+    await SemanticCache().invalidate_all()
+    await request.put("question", {"answer": "stale"})
+    assert await SemanticCache().get("question") is None

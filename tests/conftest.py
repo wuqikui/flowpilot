@@ -1,9 +1,18 @@
 """Shared pytest fixtures."""
 
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+
+
+def pytest_collection_modifyitems(items):
+    if os.getenv("FLOWPILOT_ALLOW_TEST_RESET") != "1":
+        for item in items:
+            if item.get_closest_marker("integration"):
+                item.add_marker(pytest.mark.skip(reason="requires disposable test databases"))
 
 
 @pytest.fixture(scope="session")

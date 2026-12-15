@@ -17,6 +17,14 @@ logger = get_logger(__name__)
 STALE_THRESHOLD_MINUTES = 30
 
 
+async def enqueue_notification(task, *args) -> None:
+    """Broker outages must not change a committed business decision."""
+    try:
+        await asyncio.to_thread(task.apply_async, args=args, retry=False, ignore_result=True)
+    except Exception:
+        logger.exception("notification_enqueue_failed", thread_id=args[0])
+
+
 def _run_async(coro):  # noqa: ANN001
     """Run a coroutine from a Celery task. Workers have no running loop, but
     eager mode (tests) executes inside a live loop — hop to a thread there."""
@@ -32,8 +40,8 @@ def _run_async(coro):  # noqa: ANN001
 def notify_approval_created(thread_id: str, total_amount: float, remaining: float) -> dict:
     """Fired when a budget interrupt suspends a run awaiting human approval."""
     message = (
-        f"[审批待处理] 线程 {thread_id} 的采购申请金额 {total_amount:.0f} 元 "
-        f"超过剩余预算 {remaining:.0f} 元，等待人工审批。"
+        f"[审批待处理] 线程 {thread_id} 的采购申请金额 {total_amount:.2f} 元 "
+        f"超过剩余预算 {remaining:.2f} 元，等待人工审批。"
     )
     logger.warning("approval_notification", thread_id=thread_id, message=message)
     return {"notified": True, "thread_id": thread_id}

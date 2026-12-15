@@ -13,7 +13,7 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -30,7 +30,7 @@ services:
       POSTGRES_USER: flowpilot
       POSTGRES_PASSWORD: flowpilot
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -44,7 +44,7 @@ services:
     container_name: flowpilot-redis
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -79,7 +79,7 @@ services:
       LANGFUSE_INIT_PROJECT_PUBLIC_KEY: "pk-lf-flowpilot-demo"
       LANGFUSE_INIT_PROJECT_SECRET_KEY: "sk-lf-flowpilot-demo-0000000000000000"
     ports:
-      - "3100:3000"
+      - "127.0.0.1:3100:3000"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://localhost:3000/api/public/health | grep -q ok"]
       interval: 15s
@@ -94,7 +94,7 @@ services:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
 
 volumes:
   mysql_data:

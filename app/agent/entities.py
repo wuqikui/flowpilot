@@ -12,7 +12,11 @@ from typing import Protocol
 
 _KNOWN_DEPARTMENTS = ("技术部", "市场部", "行政部", "财务部", "人事部", "运营部")
 
-_PRICE = re.compile(r"(?:单价|价格|预算)\s*(?:是|为)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:元|块)?")
+_PRICE = re.compile(
+    r"(?:单价|价格)\s*(?:是|为)?\s*"
+    r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(\.[0-9]{1,2})?\s*(万)?\s*"
+    r"(?=元|块|[,，。；;\s](?![0-9])|$)"
+)
 # One combined match anchored on the purchase verb: 「买2台服务器」. Quantities
 # NOT preceded by 买/购买 (e.g. 提交一个采购申请) must not count.
 _BUY = re.compile(
@@ -76,13 +80,17 @@ class RuleBasedEntityExtractor:
                 item = item.replace(dept, "")
             entities.item = item.strip() or None
 
-        if match := _PRICE.search(query):
-            entities.unit_price = float(match.group(1).replace(",", ""))
+        prices = list(_PRICE.finditer(query))
+        if len(prices) == 1 and query.count("买") == 1:
+            whole, fraction, wan = prices[0].groups()
+            # Scale in integer cents to avoid binary rounding in the budget check.
+            cents = int(whole.replace(",", "")) * 100 + int((fraction or ".0")[1:].ljust(2, "0"))
+            if cents < 10**12:
+                entities.unit_price = cents * 100 if wan else cents / 100
 
-        for dept in _KNOWN_DEPARTMENTS:
-            if dept in query:
-                entities.department = dept
-                break
+        departments = [dept for dept in _KNOWN_DEPARTMENTS if dept in query]
+        if len(departments) == 1:
+            entities.department = departments[0]
 
         return entities
 

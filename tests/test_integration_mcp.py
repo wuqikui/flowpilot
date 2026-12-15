@@ -41,6 +41,7 @@ async def test_mcp_server_roundtrip(mcp_env):
         command=sys.executable,
         args=["-m", "mcp_server.server"],
         cwd=".",
+        env={"FLOWPILOT_ENABLE_MCP_PYTHON": "1"},
     )
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:

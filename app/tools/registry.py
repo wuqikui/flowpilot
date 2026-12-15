@@ -110,16 +110,6 @@ def _jsonable(value):  # noqa: ANN001 - Decimal/datetime -> float/str
     return value
 
 
-async def _create_purchase_order(
-    item: str, quantity: int, unit_price: float, department: str
-) -> dict:
-    from app.tools import erp
-
-    return await erp.create_order(
-        item=item, quantity=quantity, unit_price=unit_price, department=department
-    )
-
-
 async def _get_order_status(order_no: str) -> dict:
     from app.tools import erp
 
@@ -146,6 +136,7 @@ async def _query_database(sql: str) -> dict:
     statement = sql_guard.enforce_limit(sql_guard.validate_readonly_sql(sql))
     factory = get_session_factory()
     async with factory() as session:
+        await session.execute(sql_text("START TRANSACTION READ ONLY"))
         result = await session.execute(sql_text(statement))
         columns = list(result.keys())
         rows = [dict(zip(columns, map(_jsonable, row), strict=True)) for row in result.fetchall()]
@@ -165,9 +156,18 @@ async def _run_python(code: str) -> dict:
     }
 
 
-def build_default_registry() -> ToolRegistry:
+def build_default_registry(*, preapproved: bool = False) -> ToolRegistry:
     """Registry with the built-in FlowPilot tools (ERP / Text2SQL / sandbox)."""
     registry = ToolRegistry()
+
+    async def create_purchase_order(
+        item: str, quantity: int, unit_price: float, department: str
+    ) -> dict:
+        from app.tools import erp
+
+        return await erp.create_order(
+            item, quantity, unit_price, department, preapproved=preapproved
+        )
 
     registry.register(
         ToolSpec(
@@ -183,7 +183,7 @@ def build_default_registry() -> ToolRegistry:
                 },
                 "required": ["item", "quantity", "unit_price", "department"],
             },
-            handler=_create_purchase_order,
+            handler=create_purchase_order,
         )
     )
     registry.register(

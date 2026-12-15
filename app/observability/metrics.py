@@ -61,13 +61,15 @@ class MetricsMiddleware:
             elapsed = time.perf_counter() - started
             # Route template wins over the raw path when routing matched.
             route = scope.get("route")
-            route_path = getattr(route, "path", path)
+            route_path = getattr(route, "path", "<unmatched>")
             if route is not None:
                 # APIRoute.path excludes the router prefix — re-add it so
                 # labels match the externally visible URL template.
                 from app.core.config import get_settings
 
-                route_path = get_settings().api_prefix + route_path
+                prefix = get_settings().api_prefix
+                if not route_path.startswith(prefix + "/"):
+                    route_path = prefix + route_path
             status = str(status_holder["status"])
             HTTP_REQUESTS.labels(method=method, path=route_path, status=status).inc()
             HTTP_LATENCY.labels(method=method, path=route_path).observe(elapsed)

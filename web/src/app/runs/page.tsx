@@ -1,7 +1,10 @@
+// 运行一次任务后展示每一步的耗时和输出。等待审批的任务需要到审批中心继续。
 "use client";
 
+import { AnswerExport } from "@/components/AnswerExport";
 import { useCallback, useEffect, useState } from "react";
 
+import { ReadAloud } from "@/components/Voice";
 import { listAgentRuns, runAgent } from "@/lib/api";
 import type { AgentRunResult } from "@/lib/types";
 
@@ -122,6 +125,8 @@ export default function RunsPage() {
                 </div>
                 <div className="mt-1 whitespace-pre-wrap bg-slate-50 rounded-md p-3">
                   {selected.final_answer || "（无）"}
+                  {selected.final_answer && <AnswerExport text={selected.final_answer} />}
+                  {selected.final_answer && <ReadAloud key={selected.thread_id} text={selected.final_answer} />}
                 </div>
               </div>
               <div>

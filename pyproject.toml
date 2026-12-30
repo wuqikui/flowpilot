@@ -21,6 +21,8 @@ dependencies = [
     "python-multipart>=0.0.17",
     "mcp>=2.0,<3",
     "langgraph>=1.0,<2",
+    "langgraph-checkpoint-sqlite>=3.2,<4",
+    "tiktoken>=0.9,<1",
     "cryptography>=42",
     "httpx>=0.28",
     "celery[redis]>=5.4",
@@ -29,6 +31,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+media = ["rapidocr-onnxruntime>=1.4,<2", "pillow>=11"]
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.26",

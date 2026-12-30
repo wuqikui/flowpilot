@@ -1,7 +1,9 @@
+# 环境变量使用 FLOWPILOT_ 前缀。进程缓存首次加载的配置，变更后需重启。
 """Application configuration loaded from environment variables / .env."""
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +38,11 @@ class Settings(BaseSettings):
     db_pool_timeout: int = 10
     db_pool_recycle: int = 1800
 
+    # 视觉问答默认关闭。地址是完整的兼容接口路径，密钥只在服务端使用。
+    vision_url: str = ""
+    vision_key: str = ""
+    vision_model: str = "qwen3-vl-plus"
+
     # --- Embeddings ---
     # "hashing" = deterministic feature-hashing embedder (offline/tests, no API);
     # "openai"  = any OpenAI-compatible embedding endpoint (production).
@@ -66,7 +73,14 @@ class Settings(BaseSettings):
     rerank_provider: str = "noop"
 
     # --- Chat / conversation ---
-    history_window_chars: int = 4000
+    # 仅限单机部署，生产环境需要将此目录放在持久卷上。
+    checkpoint_path: str = ".flowpilot/checkpoints.sqlite"
+    context_tokens: int = Field(8192, ge=64, le=131072)
+    output_reserve_tokens: int = Field(1024, ge=0)
+    summary_tokens: int = Field(512, ge=0, le=4096)
+    token_encoding: str = "bytes"
+    history_window_chars: int = Field(4000, ge=1, le=65536)
+    history_max_messages: int = Field(40, ge=1, le=200)
 
     # --- Semantic cache (Redis) ---
     # Cache retrieval+answer payloads keyed by embedding similarity of the query.

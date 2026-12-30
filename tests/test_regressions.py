@@ -1,3 +1,4 @@
+# 模拟预算和建单错误，核对重试次数、审批副作用及未授权工具入口。
 """Regression tests for execution boundaries, independent of live services."""
 
 from unittest.mock import AsyncMock
@@ -48,12 +49,12 @@ async def test_failed_write_not_retried(monkeypatch):
     assert result["trace"][-1]["attempts"] == 1
 
 
-async def test_resume_only_notifies_once(monkeypatch):
+async def test_resume_only_notifies_once(monkeypatch, tmp_path):
     from app.api.routes.agent import ApprovalDecision, decide_approval
     from app.tools import registry
 
-    compiled = graph.build_agent_graph()
-    monkeypatch.setattr(graph, "_compiled", compiled)
+    # 启动和恢复各自打开独立的图与连接，只通过临时文件共享状态。
+    monkeypatch.setenv("FLOWPILOT_CHECKPOINT_PATH", str(tmp_path / "resume.sqlite"))
     monkeypatch.setattr(erp, "query_budget", AsyncMock(return_value={"remaining": 100}))
     create = AsyncMock(return_value={"order_no": "PO-1", "status": "approved"})
     monkeypatch.setattr(erp, "create_order", create)
@@ -69,12 +70,16 @@ async def test_resume_only_notifies_once(monkeypatch):
     create.assert_not_awaited()
     decision = await decide_approval("case", ApprovalDecision(decision="approved"))
     assert decision["order_no"] == "PO-1"
+    async with graph.open_graph() as reopened:
+        state = await reopened.aget_state({"configurable": {"thread_id": "case"}})
+        assert not state.values
     assert create.await_count == 1 and create.await_args.kwargs["preapproved"]
     assert notify.await_count == 2  # one pending, one decided
     assert mirror.await_args.args[-1][-1]["data"]["order_no"] == "PO-1"
 
 
-def test_missing_checkpoint_does_not_commit_decision(client, monkeypatch):
+def test_missing_checkpoint_does_not_commit_decision(client, monkeypatch, tmp_path):
+    monkeypatch.setenv("FLOWPILOT_CHECKPOINT_PATH", str(tmp_path / "absent.sqlite"))
     record = AsyncMock()
     monkeypatch.setattr(approvals, "record_decision", record)
     resp = client.post("/api/v1/agent/approvals/missing/decision", json={"decision": "approved"})

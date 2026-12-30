@@ -1,3 +1,4 @@
+# 根据近期主题补齐指代，再替换同义词。原始提问仍保留在会话中供用户回看。
 """Conversation-aware query rewriting (rule-based, no LLM).
 
 Two passes:
@@ -79,6 +80,11 @@ def _extract_last_subject(history: list[HistoryMessage]) -> str | None:
         core = _TAIL_QUESTION.sub("", message.content.strip())
         if not core:
             continue
+        # 默认词典可能将“年假”拆成两个单字。仅在主题提取中保留假期名称，
+        # 避免修改 Jieba 全局词典影响知识库索引。
+        leave = re.search(r"(年假|病假|事假|婚假|产假|陪产假)(规定|制度|政策)?$", core)
+        if leave:
+            return leave.group()
         words = [w for w in jieba.cut(core) if len(w.strip()) >= 2]
         if not words:
             continue
@@ -101,7 +107,7 @@ class RuleBasedQueryRewriter:
         rewritten = query.strip()
         subject: str | None = None
 
-        # 1) pronoun resolution against recent history
+        # 第一步从最近的有效主题解析代词，避免无上下文时臆造主语。
         if any(p in rewritten for p in _PRONOUNS):
             subject = _extract_last_subject(history)
             if subject:
@@ -109,7 +115,7 @@ class RuleBasedQueryRewriter:
                     rewritten = rewritten.replace(pronoun, subject)
                 logger.debug("pronoun_resolved", subject=subject, query=rewritten)
 
-        # 2) synonym normalization
+        # 第二步归一化同义词，使相同业务概念能命中同一份制度。
         rewritten = _apply_synonyms(rewritten)
 
         changed = rewritten != query.strip()

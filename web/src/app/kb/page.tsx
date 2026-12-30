@@ -1,8 +1,9 @@
+// 管理文档列表和文本录入。增删成功后重新读取统计，避免前端自行推算分块数量。
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
 
-import { deleteKbDocument, getKbStats, ingestKbText, listKbDocuments } from "@/lib/api";
+import { deleteKbDocument, getKbStats, ingestKbFile, ingestKbText, listKbDocuments } from "@/lib/api";
 import type { KbDocument, KbStats } from "@/lib/types";
 
 const DOC_TYPES = [
@@ -30,6 +31,7 @@ export default function KbPage() {
   const [title, setTitle] = useState("差旅费报销制度");
   const [docType, setDocType] = useState("policy");
   const [content, setContent] = useState(SAMPLE);
+  const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -50,8 +52,14 @@ export default function KbPage() {
     setBusy(true);
     setMessage(null);
     try {
-      const result = await ingestKbText({ title, doc_type: docType, content });
-      setMessage(`入库成功：文档 ${result.document_id}，切分 ${result.chunk_count} 块`);
+      const result = file
+        ? await ingestKbFile(file, title, docType)
+        : await ingestKbText({ title, doc_type: docType, content });
+      const warnings = result.warnings.slice(0, 3).join("，");
+      setMessage(
+        "入库成功，文档 " + result.document_id + "，切分 " + result.chunk_count + " 块" +
+        (warnings ? " · " + warnings : "")
+      );
       await refresh();
     } catch (err) {
       setMessage(`入库失败：${(err as Error).message}`);
@@ -77,7 +85,25 @@ export default function KbPage() {
 
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-lg shadow-sm border border-slate-200 p-5 space-y-3">
-          <div className="font-medium">文本入库</div>
+          <div className="font-medium">文档入库</div>
+          <label className="block text-xs text-slate-600">
+            PDF、DOCX、Markdown 或 TXT，最大 10 MiB。不选文件时使用下方文本。
+            <input type="file" className="block my-2" disabled={busy}
+              accept=".pdf,.docx,.md,.markdown,.txt"
+              onChange={e => {
+                const selected = e.target.files?.[0] ?? null;
+                e.target.value = "";
+                if (!selected) return;
+                if (selected.size > 10 * 1024 ** 2) return setMessage("文件超过 10 MiB");
+                setMessage(null);
+                setFile(selected);
+                setTitle(selected.name);
+              }} />
+          </label>
+          {file && <div className="text-sm break-all">{file.name}
+            <button className="ml-2 text-sky-700" disabled={busy}
+              onClick={() => { setFile(null); setTitle(""); }}>移除文件</button>
+          </div>}
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -95,17 +121,17 @@ export default function KbPage() {
               </option>
             ))}
           </select>
-          <textarea
+          {!file && <textarea
             value={content}
             onChange={(e) => setContent(e.target.value)}
             rows={12}
             placeholder="粘贴 Markdown 文本…"
             className="w-full text-sm px-3 py-2 rounded-md border border-slate-300 font-mono focus:outline-none focus:ring-2 focus:ring-sky-500"
-          />
+          />}
           <div className="flex items-center gap-3">
             <button
               onClick={() => void ingest()}
-              disabled={busy || !title.trim() || !content.trim()}
+              disabled={busy || !title.trim() || (!file && !content.trim())}
               className="px-4 py-2 text-sm rounded-md bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-40"
             >
               {busy ? "入库中…" : "入库"}

@@ -1,3 +1,4 @@
+# 会话保存归属和标题，消息保存角色、正文和附加信息。变更列时同步维护 MySQL 迁移。
 """SQLAlchemy models for chat sessions and messages (MySQL business DB)."""
 
 from datetime import datetime
@@ -55,3 +56,23 @@ class ChatMessage(ChatBase):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<ChatMessage id={self.id} session={self.session_id} role={self.role}>"
+
+
+class PersonalMemory(ChatBase):
+    """用户明确要求保存的自述，来源会话删除后仍独立存在。"""
+
+    __tablename__ = "personal_memories"
+    __table_args__ = (
+        Index("ix_memory_owner_id", "owner", "id"),
+        Index("uq_memory_slot", "owner", "slot", unique=True),
+    )
+    # 旧版记录保留空值，不在迁移时批量删除或推断过期时间。
+    slot: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(16))
+    content: Mapped[str] = mapped_column(String(240))
+    source_session_id: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

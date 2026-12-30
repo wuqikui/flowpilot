@@ -25,3 +25,6 @@ web/out/
 # Generated artifacts
 evals/reports/
 loadtest/reports/
+
+# Local LangGraph checkpoints
+.flowpilot/

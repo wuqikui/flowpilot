@@ -1,3 +1,4 @@
+# 结合关键词与疑问语气区分咨询和办理。未命中时先尝试知识检索，由证据门槛决定是否拒答。
 """Intent classification for incoming user messages.
 
 R3a ships a transparent rule-based classifier: scored keyword lexicons per
@@ -108,7 +109,7 @@ class RuleBasedIntentClassifier:
                 scores[IntentType.KB_QA] = scores.get(IntentType.KB_QA, 0.0) + boost
                 matched.setdefault(IntentType.KB_QA, []).append("question-marker")
 
-        # Chitchat patterns only win when nothing else scored.
+        # 只有业务意图都没有得分时才识别寒暄，避免一句“你好”遮盖后面的请求。
         if not scores:
             for pattern in _CHITCHAT_PATTERNS:
                 if re.search(pattern, lowered):

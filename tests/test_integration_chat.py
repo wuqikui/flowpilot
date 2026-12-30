@@ -1,3 +1,4 @@
+# 在隔离会话中测试上下文、引用和缓存，初始化阶段会清空测试聊天表。
 """Chat pipeline integration tests (MySQL + Redis + PG required).
 
 Covers the full no-LLM loop: session -> rewrite -> intent -> cache -> retrieval
@@ -76,10 +77,12 @@ async def test_full_kb_qa_loop(chat_env):
     assert "[1]" in result["answer"], "extractive answer must carry citations"
     assert result["intent"]["intent"] == "kb_qa"
 
-    # second identical query on a NEW session must hit the semantic cache
+    # 同一会话仍能复用答案，另一个会话即便属于相同用户也必须重新检索。
+    repeat = await svc.handle_message(sid, "采购金额超过5万元需要谁审批")
+    assert repeat["cache_hit"] is True
     chat2 = await session_svc.create_session(user_id="tester")
     result2 = await svc.handle_message(chat2["session_id"], "采购金额超过5万元需要谁审批")
-    assert result2["cache_hit"] is True
+    assert result2["cache_hit"] is False
 
 
 async def test_pronoun_uses_history(chat_env):

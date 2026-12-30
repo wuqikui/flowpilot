@@ -1,3 +1,4 @@
+# 恢复前先确认存在对应的持久化断点，避免数据库已记录决定却无法执行后续步骤。
 """Agent API: run the multi-agent graph and inspect run history."""
 
 import uuid
@@ -42,32 +43,32 @@ async def decide_approval(thread_id: str, body: ApprovalDecision) -> dict:
     from langgraph.types import Command
 
     from app.agent import approvals
-    from app.agent.graph import _get_compiled
+    from app.agent.graph import open_graph
     from app.agent.state import RunStatus
     from app.tasks.notifications import enqueue_notification, notify_approval_decided
 
     decision, decided_by = body.decision, body.decided_by
-    graph = _get_compiled()
-    config = {"configurable": {"thread_id": thread_id}}
-    snapshot = await graph.aget_state(config)
-    if not snapshot.interrupts:
-        raise HTTPException(status_code=409, detail="当前进程无可恢复的审批断点")
+    async with open_graph() as graph:
+        config = {"configurable": {"thread_id": thread_id}}
+        snapshot = await graph.aget_state(config)
+        if not snapshot.interrupts:
+            raise HTTPException(status_code=409, detail="无可恢复的审批断点")
 
-    try:
-        await approvals.record_decision(thread_id, decision, decided_by)
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
+            await approvals.record_decision(thread_id, decision, decided_by)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    final_state = await graph.ainvoke(
-        Command(resume={"decision": decision, "decided_by": decided_by}),
-        config=config,
-    )
-    status = final_state.get("status", RunStatus.FAILED)
-    final_answer = final_state.get("final_answer", "")
-    await approvals.update_run_after_resume(
-        thread_id, status, final_answer, final_state.get("trace", [])
-    )
-    await graph.checkpointer.adelete_thread(thread_id)
+        final_state = await graph.ainvoke(
+            Command(resume={"decision": decision, "decided_by": decided_by}),
+            config=config,
+        )
+        status = final_state.get("status", RunStatus.FAILED)
+        final_answer = final_state.get("final_answer", "")
+        await approvals.update_run_after_resume(
+            thread_id, status, final_answer, final_state.get("trace", [])
+        )
+        await graph.checkpointer.adelete_thread(thread_id)
 
     order_entry = next(
         (

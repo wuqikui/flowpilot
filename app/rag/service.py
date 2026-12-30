@@ -1,5 +1,7 @@
+# 使用正文摘要去重。提交文档变更后清理缓存，返回答案前补充标题和分块编号。
 """Knowledge base service: ingest orchestration and citation building."""
 
+import asyncio
 import hashlib
 from dataclasses import dataclass
 
@@ -53,7 +55,7 @@ async def ingest_document(
         )
 
     settings = get_settings()
-    parsed = parse_bytes(filename, data)
+    parsed = await asyncio.to_thread(parse_bytes, filename, data)
     chunks = chunk_document(parsed.text, doc_type)
     if not chunks:
         raise ValueError("document produced no chunks (empty content?)")

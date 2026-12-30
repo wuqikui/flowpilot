@@ -1,3 +1,4 @@
+# 统一异步事件循环和模拟任务队列。集成测试可能重置数据，必须先明确启用。
 """Shared pytest fixtures."""
 
 import os
@@ -42,7 +43,7 @@ async def _fresh_loop_bound_globals():
 
 
 @pytest.fixture(autouse=True)
-def _discard_stale_globals(monkeypatch):
+def _discard_stale_globals(monkeypatch, tmp_path):
     """Before each test, drop global references created on other loops.
 
     No network IO: graceful close of a client bound to a dead loop raises
@@ -60,6 +61,7 @@ def _discard_stale_globals(monkeypatch):
     # Keep the suite hermetic: local .env may enable Langfuse tracing, tests
     # pin the in-memory tracer (opt back in per-test with explicit env).
     monkeypatch.setenv("FLOWPILOT_OBSERVABILITY_PROVIDER", "noop")
+    monkeypatch.setenv("FLOWPILOT_CHECKPOINT_PATH", str(tmp_path / "graph.sqlite"))
 
     celery_app.conf.task_always_eager = True
     celery_app.conf.broker_url = "memory://"

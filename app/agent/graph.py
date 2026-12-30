@@ -1,3 +1,4 @@
+# 状态图每轮只执行一个步骤。审批恢复会重放当前节点，写入和通知必须避免重复。
 """LangGraph orchestration: planner -> executor (step loop) -> reviewer.
 
 Graph topology::
@@ -6,14 +7,18 @@ Graph topology::
                      execute -(done)-> review -> END
 
 Failed steps stop execution. Only read operations are retried. Budget approvals
-resume from process-local checkpoints.
+resume from durable SQLite checkpoints in the application.
 """
 
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from decimal import Decimal
+from pathlib import Path
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
@@ -29,8 +34,7 @@ _MAX_ATTEMPTS = 3
 
 
 async def plan_node(state: AgentState) -> dict:
-    # Idempotent: a plan already in state (injected by callers or restored by
-    # the checkpointer) is kept — replanning would discard injected plans.
+    # 恢复断点时保留原计划和已完成步骤，重新规划可能重复执行已经生效的操作。
     if state.get("plan", {}).get("steps"):
         return {}
     planner = get_planner()
@@ -73,7 +77,7 @@ async def _run_kb_search(state: AgentState, args: dict) -> dict:
     from app.rag import service as rag_service
 
     retrieval = await rag_service.search(args.get("query", state["query"]))
-    # A refusal is a valid outcome, not a tool failure.
+    # 缺乏证据时主动拒答是一种正常返回，不能当作工具故障反复检索。
     return {
         "ok": True,
         "data": {
@@ -107,8 +111,7 @@ async def _run_budget_gate(state: AgentState) -> dict:
     if amount <= Decimal(str(remaining)):
         return {"ok": True, "data": data}
 
-    # Over budget: persist a pending approval, notify asynchronously (Celery),
-    # then suspend the graph on the checkpointer until a human decides.
+    # 先持久化审批请求再通知审批人，最后挂起图。审批人依据的是申请时的金额快照。
     from app.observability.metrics import HITL_INTERRUPTS
 
     created = await approvals.create_pending(
@@ -118,6 +121,7 @@ async def _run_budget_gate(state: AgentState) -> dict:
         total=total,
         remaining=remaining,
     )
+    # 恢复时会重新进入预算检查，只有首次插入审批请求时才发送待办通知。
     if created:
         HITL_INTERRUPTS.inc()
         await enqueue_notification(notify_approval_created, state["thread_id"], total, remaining)
@@ -178,6 +182,7 @@ async def execute_node(state: AgentState) -> dict:
         else:
             registry = build_default_registry(preapproved=decision == "approved")
             # Retrying a write after an uncertain commit can duplicate an order.
+            # 建单超时可能发生在数据库提交之后，自动重试会产生第二张订单。
             limit = 1 if write else _MAX_ATTEMPTS
             for attempts in range(1, limit + 1):
                 result = await execute_tool(registry, step["tool"], args, caller="agent")
@@ -248,7 +253,7 @@ async def review_node(state: AgentState) -> dict:
         )
         review["verdict"] = "failed"
     elif entities and "item" in entities:
-        # purchase flow: interpret the budget gate decision
+        # 人工否决说明流程已结束，但没有创建订单，必须与技术失败分开显示。
         gate = _latest_gate(state)
         decision = (gate or {}).get("decision", "auto")
         total = float((gate or {}).get("total", 0))
@@ -281,7 +286,7 @@ async def review_node(state: AgentState) -> dict:
                     f"部门剩余预算 {remaining:.2f} 元。"
                 )
     else:
-        # kb_qa / data_query / chitchat answers from the last step
+        # 各类查询按工具返回值组织答案，知识库引用保留在原文旁。
         status = RunStatus.SUCCEEDED
         review["verdict"] = "completed"
         kb_entry = next((e for e in reversed(trace) if e["tool"] == "__kb_search__"), None)
@@ -307,7 +312,7 @@ async def review_node(state: AgentState) -> dict:
     return {"review": review, "status": status, "final_answer": answer}
 
 
-def build_agent_graph(checkpointer: InMemorySaver | None = None):
+def build_agent_graph(checkpointer: BaseCheckpointSaver | None = None):
     graph = StateGraph(AgentState)
     graph.add_node("plan", plan_node)
     graph.add_node("execute", execute_node)
@@ -324,6 +329,7 @@ def build_agent_graph(checkpointer: InMemorySaver | None = None):
 async def run_agent(query: str, thread_id: str) -> dict:
     from app.agent import runs
 
+    # 先在数据库占用唯一编号，再启动图，避免重复请求并发进入工具层。
     await runs.start_run(thread_id, query)
     try:
         result = await _invoke(query, thread_id)
@@ -331,8 +337,6 @@ async def run_agent(query: str, thread_id: str) -> dict:
         await runs.record_run({"thread_id": thread_id, "status": RunStatus.FAILED})
         raise
     await runs.record_run(result)
-    if result["status"] != RunStatus.NEEDS_HUMAN:
-        await _get_compiled().checkpointer.adelete_thread(thread_id)
     return result
 
 
@@ -342,15 +346,15 @@ async def _invoke(query: str, thread_id: str) -> dict:
     from app.observability.metrics import AGENT_RUNS
 
     run_trace = get_tracer().trace("agent_run", trace_id=thread_id, metadata={"query": query})
-    app = _get_compiled()
-    final_state = await app.ainvoke(
-        {"query": query, "thread_id": thread_id},
-        config={"configurable": {"thread_id": thread_id}},
-    )
+    async with open_graph() as app:
+        final_state = await app.ainvoke(
+            {"query": query, "thread_id": thread_id},
+            config={"configurable": {"thread_id": thread_id}},
+        )
+        if not final_state.get("__interrupt__"):
+            await app.checkpointer.adelete_thread(thread_id)
     duration = (time.perf_counter() - started) * 1000
-    # A suspended run (budget interrupt) is not "running": it waits for a
-    # human. needs_human keeps the audit/status enums closed and matches the
-    # approval-center semantics.
+    # 图挂起后不会继续消耗执行步骤，将状态改为等待审批供前端筛选。
     if final_state.get("__interrupt__"):
         status = "needs_human"
     else:
@@ -379,11 +383,17 @@ async def _invoke(query: str, thread_id: str) -> dict:
     return result
 
 
-_compiled = None
+def _checkpoint_path() -> Path:
+    from app.core.config import get_settings
+
+    path = Path(get_settings().checkpoint_path).expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
-def _get_compiled():
-    global _compiled
-    if _compiled is None:
-        _compiled = build_agent_graph()
-    return _compiled
+@asynccontextmanager
+async def open_graph():
+    """连接按调用释放。重启时通过相同文件和线程编号恢复未完成的审批。"""
+    path = await asyncio.to_thread(_checkpoint_path)
+    async with AsyncSqliteSaver.from_conn_string(str(path)) as saver:
+        yield build_agent_graph(saver)

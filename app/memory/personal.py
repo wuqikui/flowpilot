@@ -9,8 +9,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from app.cache.semantic import _cosine
+from app.core.config import get_settings
 from app.db.chat_models import PersonalMemory
 from app.db.mysql import get_session_factory
+from app.memory.decision import decide
 from app.rag.embeddings import HashingEmbedder
 
 LABELS = {"profile": "偏好", "semantic": "事实", "episodic": "经历"}
@@ -62,6 +64,7 @@ async def manage(owner: str, before: int | None = None) -> list[dict]:
         return [
             {
                 "id": r.id,
+                "revisions": r.revisions or [],
                 "category": LABELS[r.kind],
                 "content": r.content,
                 "source": r.source_session_id,
@@ -81,8 +84,15 @@ async def forget(owner: str, memory_id: int) -> bool:
         return result.rowcount == 1
 
 
-async def save(db, owner: str, session_id: int, content: str) -> str:
-    kind = classify(content)
+async def save(
+    db,
+    owner: str,
+    session_id: int,
+    content: str,
+    target: int | None = None,
+    kind_hint: str | None = None,
+) -> str:
+    kind = classify(content) if style(content) else kind_hint or classify(content)
     key = slot(content)
     # 同一归属的唯一键保证并发写入不会形成双份有效偏好。
     for attempt in range(2):
@@ -100,7 +110,27 @@ async def save(db, owner: str, session_id: int, content: str) -> str:
                 old = [r for r in await db.scalars(stmt) if slot(r.content) == key]
                 if len(old) == 1 and old[0].content == content:
                     return "这条记忆已存在，未重复保存。"
+                if target is not None:
+                    prior = await db.scalar(
+                        select(PersonalMemory)
+                        .where(PersonalMemory.owner == owner, PersonalMemory.id == target)
+                        .with_for_update()
+                    )
+                    if prior is None:
+                        return "原记忆已变更或不存在，请重新查看。"
+                    if any(r.id != target for r in old):
+                        return "新内容与其他记忆冲突，未覆盖。"
+                    old = [prior]
+                revisions = []
                 for row in old:
+                    revisions.extend(row.revisions or [])
+                    revisions.append(
+                        {
+                            "content": row.content,
+                            "session": row.source_session_id,
+                            "changed": utc_now().isoformat() + "Z",
+                        }
+                    )
                     await db.delete(row)
                 await db.flush()
                 expires = utc_now() + timedelta(days=90) if kind == "episodic" else None
@@ -110,6 +140,7 @@ async def save(db, owner: str, session_id: int, content: str) -> str:
                         kind=kind,
                         content=content,
                         slot=key,
+                        revisions=revisions[-5:],
                         source_session_id=session_id,
                         expires_at=expires,
                     )
@@ -148,6 +179,16 @@ def _rank(topic: str, rows: list[PersonalMemory]) -> list[PersonalMemory]:
 async def respond(owner: str, session_id: int, query: str) -> str | None:
     """返回本地答复，普通问题交回原聊天流程。指令和结果不写入聊天历史。"""
     query = query.strip()
+    # 用户可编辑确认文本；提交时重新校验归属、敏感信息和目标版本。
+    confirmation = re.fullmatch(r"确认更新\s*(\d{1,10})\s*[：:]\s*(.+)", query, re.S)
+    if query.startswith("确认更新"):
+        if not confirmation or not owner.startswith("mem_"):
+            return "请开启个人记忆并使用“确认更新 编号：新内容”。"
+        content = confirmation[2].strip()
+        if not content or len(content) > 240 or SENSITIVE.search(re.sub(r"\s+", "", content)):
+            return "内容为空、超长或可能包含敏感信息，未更新。"
+        async with get_session_factory()() as db:
+            return await save(db, owner, session_id, content, target=int(confirmation[1]))
     match = COMMAND.match(query)
     if match:
         action, content = match.groups()
@@ -163,7 +204,42 @@ async def respond(owner: str, session_id: int, query: str) -> str | None:
         if action == "记住":
             if SENSITIVE.search(re.sub(r"\s+", "", content)):
                 return "可能含敏感信息，未保存。"
-            return await save(db, owner, session_id, content)
+            cfg = get_settings()
+            if not cfg.memory_url or not cfg.memory_model or style(content):
+                return await save(db, owner, session_id, content)
+
+            # 读取候选后先释放连接，再等待远端，避免模型延迟占住数据库事务。
+            async with db.begin():
+                await purge(db, owner)
+                rows = list(
+                    await db.scalars(
+                        select(PersonalMemory)
+                        .where(PersonalMemory.owner == owner)
+                        .order_by(PersonalMemory.id.desc())
+                        .limit(100)
+                    )
+                )
+                safe = [r for r in rows if not SENSITIVE.search(re.sub(r"\s+", "", r.content))]
+                ranked = await asyncio.to_thread(_rank, content, safe)
+                candidates = {r.id: r.content for r in (ranked or safe[:3])}
+            result = await decide(content, candidates)
+            if result is None:
+                reply = await save(db, owner, session_id, content)
+                return "模型不可用或建议无效，已按本地规则处理。" + reply
+            if result.action == "add":
+                # 不允许模型截短原话改变语义，完整保留用户提交的限定信息。
+                return await save(db, owner, session_id, content, kind_hint=result.kind)
+            original = candidates[result.target]
+            if result.action == "ignore":
+                return f"模型判断与已有记忆重复，本次未保存。原文：{original}"
+            proposed = original + "；" + content if result.action == "merge" else content
+            label = {"merge": "合并", "update": "替换", "confirm": "可能冲突"}[result.action]
+            if len(proposed) > 240:
+                return f"建议{label}，合并后超过240字，请精简后提交。原文：{original}"
+            return (
+                f"建议{label}，尚未写入。原文：{original}\n"
+                f"如确认，请发送：\n确认更新 {result.target}：{proposed}"
+            )
 
         await purge(db, owner)
         await db.commit()

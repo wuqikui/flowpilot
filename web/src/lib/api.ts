@@ -21,7 +21,7 @@ export function toggleMemory() {
   if (sessionStorage.getItem("memoryEnabled")) {
     sessionStorage.removeItem("memoryEnabled");
   } else {
-    if (!window.confirm("仅在个人设备开启。同一浏览器的其他使用者也能读取记忆。关闭或删除会话不会删除记忆。请勿保存敏感信息。")) return;
+    if (!window.confirm("仅在个人设备开启。若管理员启用了记忆模型，保存时会向模型发送自述和最多五条相关记忆。同一浏览器的其他使用者也能读取记忆。关闭或删除会话不会删除记忆。请勿保存敏感信息。")) return;
     if (!localStorage.getItem("flowpilotMemory")) {
       const bytes = crypto.getRandomValues(new Uint8Array(32));
       localStorage.setItem("flowpilotMemory", Array.from(bytes, b => b.toString(16).padStart(2, "0")).join(""));
@@ -202,6 +202,7 @@ export function decideApproval(body: {
 
 
 export type MemoryItem = {
+  revisions: { content: string; session: number; changed: string }[];
   id: number;
   category: string;
   content: string;

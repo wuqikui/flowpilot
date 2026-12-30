@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     db_pool_recycle: int = 1800
 
     # 视觉问答默认关闭。地址是完整的兼容接口路径，密钥只在服务端使用。
+    memory_url: str = ""
+    memory_key: str = ""
+    memory_model: str = ""
     vision_url: str = ""
     vision_key: str = ""
     vision_model: str = "qwen3-vl-plus"

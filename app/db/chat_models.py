@@ -67,6 +67,7 @@ class PersonalMemory(ChatBase):
         Index("uq_memory_slot", "owner", "slot", unique=True),
     )
     # 旧版记录保留空值，不在迁移时批量删除或推断过期时间。
+    revisions: Mapped[list | None] = mapped_column(JSON)
     slot: Mapped[str | None] = mapped_column(String(64))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

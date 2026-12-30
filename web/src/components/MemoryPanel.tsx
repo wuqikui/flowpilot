@@ -45,6 +45,12 @@ export function MemoryPanel() {
               <small>{item.category} · 会话 {item.source} · {item.expires
                 ? new Date(item.expires).toLocaleString() + " 到期" : "长期保留"}</small>
               <p>{item.content}</p>
+              {!!item.revisions?.length && <details>
+                <summary className="cursor-pointer">查看历史版本</summary>
+                {item.revisions.map((r, i) => <p key={i}>
+                  {new Date(r.changed).toLocaleString()} · 会话 {r.session} · {r.content}
+                </p>)}
+              </details>}
             </div>
             <button disabled={busy} className="shrink-0 text-red-700" onClick={() => {
               if (window.confirm("永久删除这条记忆？\n" + item.content)) void load(undefined, item.id);

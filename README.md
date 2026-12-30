@@ -1,57 +1,34 @@
-# 流程智驭 FlowPilot
+# FlowPilot · 流程智驭
 
-> 企业级多 Agent 智能流程自动化与知识运营平台 —— 从员工的一句话到审批闭环的全链路落地。
+**用一笔采购申请，走通企业制度检索、预算校验、人工审批和订单创建。**
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-multi--agent-1C3C3C)
+![LangGraph](https://img.shields.io/badge/LangGraph-workflow-1C3C3C)
 ![Next.js](https://img.shields.io/badge/Next.js-14-black?logo=next.js&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
-## 这是什么
+[快速开始](#快速开始) · [上手演示](#上手演示) · [系统架构](#系统架构) · [接口速查](#接口速查) · [常见问题](#常见问题) · [项目结构](#项目结构)
 
-FlowPilot 演示了一条完整的企业智能化流程：
+FlowPilot 是一个面向本地演示和二次开发的企业流程助手。员工可以查制度原文、统计各部门采购单，也可以提交采购申请。每次任务都有独立的执行记录，方便开发者追踪系统为什么建单、拒绝或停下来等待审批。
 
-```
-员工一句话
-   │
-   ▼
-意图识别 ──► Agent 拆解执行计划（LangGraph 编排）
-   │              ├─ 查知识库：混合检索（PG 全文 + pgvector，RRF 融合）→ 引用式回答
-   │              ├─ 查经营数据：按部门统计采购单（固定只读 SQL）
-   │              └─ 提交采购：查预算 → 预算门 ─┬─ 预算内 → 创建待审批采购单 → 模拟 ERP
-   │                                            └─ 超预算 → 挂起（HITL）→ 人工审批 → 恢复执行
-   ▼
-全程可观测（Langfuse 追踪 + Prometheus 指标）· 全程可评测（黄金集 + 质量门禁 + 回归基线）
-```
+**默认演示不需要大模型密钥。** 意图分类和采购参数提取使用规则，LangGraph 负责执行步骤，知识问答返回带出处的文档摘录。数据查询目前采用固定的部门统计 SQL。文末单列了开发中的多模态扩展。
 
-超预算采购的真实闭环：**Agent 挂起等待 → 审批中心人工批准 → 图从断点恢复 → 采购单直接置为已批准**（拒绝则不建单）。
-
-## 核心特性
-
-| 模块 | 说明 |
-| --- | --- |
-| **RAG 全链路** | 解析（md/pdf/docx）→ 按 doc_type 定制分块 → 嵌入 → PG+pgvector；BM25 式全文检索 + 向量检索 RRF 融合；**分层拒答门控**（词法覆盖率 + 向量余弦）抑制域外幻觉；语义缓存（Redis） |
-| **多 Agent 编排** | LangGraph：plan → execute（读取失败退避重试、建单只尝试一次）→ review；checkpointer 断点恢复；实体抽取驱动计划模板 |
-| **HITL 审批流** | LangGraph `interrupt()` 挂起 + `Command(resume)` 恢复；审批单持久化（MySQL，thread 幂等）；重复决策 409 冲突；Celery 异步通知 + 超 30 分钟记录告警 |
-| **MCP 工具层** | MCP stdio、Agent 和 HTTP 复用工具注册表，记录调用结果。HTTP 仅开放 4 个 ERP 工具 |
-| **评测体系** | 3 个黄金集套件（意图/检索/Agent 端到端）+ LLM-as-judge 接口；**双门禁**：质量阈值 + 回归基线，CI 直接用退出码 |
-| **可观测** | 自托管 Langfuse 全链路追踪（trace/span 与业务线程 ID 对齐）；Prometheus `/metrics`（HTTP + 6 类业务计数器）；Tracer 可插拔且永不破坏主流程 |
-| **历史压测** | 全异步 FastAPI + 连接池调优；Redis 滑动窗口限流；locust 压测：**50 并发 60s，2696 请求 0 失败，p99 1.5s** |
-| **前端管理台** | Next.js 14 + TypeScript：总览 / 对话演示 / Agent 运行轨迹 / 审批中心 / 知识库管理 |
+| 想完成的事 | 管理台入口 | 预期结果 |
+| --- | --- | --- |
+| 查看服务和最近任务 | 总览 | 运行记录、知识库统计和待办数量 |
+| 录入报销制度 | 知识库 | 新文档编号及分块数量 |
+| 查询住宿标准 | 对话演示 | 制度原文与引用，证据不足时拒答 |
+| 发起采购或查询统计 | Agent 运行 | 执行计划、工具结果、耗时和最终状态 |
+| 处理超预算申请 | 审批中心 | 批准后创建已批准订单，拒绝后不建单 |
 
 ## 技术栈
 
 Python 3.12 · FastAPI · LangGraph · SQLAlchemy(async) · MySQL 8（业务/审计）· PostgreSQL 16 + pgvector（知识库）· Redis（缓存/限流/队列）· Celery · MCP · Langfuse（自托管）· Prometheus · locust · Next.js 14 / TypeScript / Tailwind · Docker Compose · GitHub Actions
 
-## 运行边界
-
-- 这是本地演示项目。对话页提供带引用的文档摘录，提交采购请使用「Agent 运行」。意图、参数和计划由规则识别，建议按页面示例输入。模拟 ERP 的预算为演示快照，订单不会自动扣减额度。
-- 仅在可信环境使用。用户标识用于区分会话，尚未接入身份认证和角色授权。Compose 端口默认只绑定本机。请勿将演示 API 直接暴露到公网。
-- 每次发起任务使用新的 `thread_id`，重复提交返回 409。审批记录存入 MySQL，执行断点保存在进程内存中。请用单进程运行并在重启前处理待审批项。断点缺失时返回 409，保留待审批状态。
-- HTTP 不开放自定义 SQL 和 Python。MCP 默认提供四个 ERP 工具和只读 SQL。只有在隔离的可信环境中才可设置 `FLOWPILOT_ENABLE_MCP_PYTHON=1` 启用本机 Python 执行，子进程可访问宿主机资源。
-
 ## 快速开始
+
+准备 Python 3.12、Node.js 20、npm 和带 Compose 的 Docker 环境。在仓库根目录执行后端命令，建议使用独立虚拟环境。Compose 负责中间件，前后端分别在本机运行。
 
 已有环境升级时请先安装依赖并执行 `alembic -n mysql upgrade head`，迁移 0005 增加运行中状态。
 
@@ -73,8 +50,16 @@ python -c "import asyncio; from app.tools.erp import seed_budgets; asyncio.run(s
 # 4. 启动后端
 uvicorn app.main:app --port 8000  # API 文档：http://127.0.0.1:8000/docs
 
+```
+
+后端保持运行。在另一个终端从项目根目录启动前端。
+
+```bash
 # 5. 启动前端管理台
-cd web && npm install && npm run build && npm start   # http://localhost:3000
+cd web
+npm ci
+npm run build
+npm start   # http://localhost:3000
 ```
 
 体验建议：在「Agent 运行」页点示例 `帮我提交一个采购申请，买5台服务器，单价62000元，财务部`（超预算）→ 到「审批中心」批准 → 观察订单 `PO-*` 直接置为已批准。
@@ -96,6 +81,135 @@ python deploy/seed_langfuse.py    # 种子 org/project/账号/API key（幂等�
 # 之后以 FLOWPILOT_OBSERVABILITY_PROVIDER=langfuse 启动后端
 # Langfuse UI: http://localhost:3100 （demo@flowpilot.local / FlowpilotDemo123）
 ```
+
+## 上手演示
+
+打开 [管理台](http://localhost:3000) 和 [接口文档](http://127.0.0.1:8000/docs)。先访问 [就绪探针](http://127.0.0.1:8000/readyz)，确认 MySQL、PostgreSQL 和 Redis 均返回 `ok: true`。仅访问 `/healthz` 无法判断数据库是否连接成功。
+
+### 先验证一条能追溯来源的回答
+
+进入「知识库」，标题填「差旅管理办法」，文档类型选 `policy`，粘贴以下示例并入库。
+
+```markdown
+# 差旅管理办法
+## 住宿标准
+员工在一线城市出差，住宿费每晚不超过 400 元。
+## 报销时限
+出差结束后 10 个工作日内提交报销单据。
+```
+
+进入「对话演示」，新建会话并提问「出差住宿费标准是什么？」。检查结果中是否包含 400 元的原文，以及对应的文档标题和分块编号。再问一个资料未涉及的问题，观察系统是否拒答。对话页可以查制度，真正发起任务请切换到「Agent 运行」。
+
+### 再比较两笔采购
+
+以下金额依据首次初始化的演示预算计算。初始化脚本会跳过已有部门，复用旧库时请先核对实际余额。
+
+| 输入「Agent 运行」的示例 | 计算过程 | 预期行为 |
+| --- | --- | --- |
+| 帮我提交一个采购申请，买2台服务器，单价62000元，技术部 | 124,000 元 ≤ 318,000 元 | 创建 `pending_approval` 订单 |
+| 帮我提交一个采购申请，买5台服务器，单价62000元，财务部 | 310,000 元 > 127,200 元 | 任务进入 `needs_human`，此时尚未建单 |
+
+第二笔任务挂起后，在「审批中心」找到同一线程。选择批准，返回的 `order_no` 可用于查询 ERP 订单。要体验拒绝分支，请重新提交一笔新任务，再选择拒绝。
+
+**运行成功与订单获批是两个不同的状态。** 例如，审批人拒绝申请后，工作流已按要求完成，因此运行状态可以是 `succeeded`，但不会有订单号。预算内的 `pending_approval` 是 ERP 订单状态，也不会出现在超预算待办列表里。
+
+## 系统架构
+
+```mermaid
+flowchart TD
+    Web[Next.js 管理台] --> API[FastAPI]
+    API --> Chat[对话与问题改写]
+    API --> KB[文档入库与检索]
+    API --> Graph[LangGraph 工作流]
+    Chat --> KB
+    Chat --> Redis[(Redis 缓存与限流)]
+    KB --> PG[(PostgreSQL + pgvector)]
+    Graph --> KB
+    Graph --> Tools[工具注册表]
+    MCP[MCP stdio] --> Tools
+    Tools --> ERP[模拟 ERP]
+    ERP --> SQL[(MySQL)]
+    Chat --> SQL
+    Graph --> SQL
+    Graph --> Gate[超预算审批]
+    Gate --> SQL
+    Gate --> Worker[Celery 通知与超时检查]
+    Worker --> Redis
+```
+
+### 一次检索如何得到答案
+
+1. **整理文档。** [解析器](app/rag/parsing.py) 提取文本，[分块器](app/rag/chunking.py) 为制度保留章节路径，尽量把表格和上下文放在一起。重复正文通过内容摘要识别。
+2. **构建索引。** 同一分块保存中文词项和向量。默认使用本地特征哈希向量，便于离线复现。更换向量模型后，应在独立库重新构建索引，避免混用不同模型的向量。
+3. **处理追问。** [问题改写器](app/chat/rewriter.py) 从最近的用户消息中提取主题，尝试替换「它」等代词。会话历史保存在 MySQL，当前没有跨会话用户画像。
+4. **合并候选。** [检索器](app/rag/retriever.py) 从全文和向量两路各取最多 20 条候选。RRF 根据各自的名次合并分数，让两路都靠前的片段优先出现。
+5. **判断证据是否充分。** 先检查词法覆盖率，无词项命中时才允许向量相似度兜底。默认返回前 5 个片段，[对话服务](app/chat/service.py) 最多摘录其中 3 个。文档变更后会尝试清理旧答案缓存。
+
+### 一次采购如何避免重复建单
+
+[计划器](app/agent/planner.py) 选择受支持的流程，[执行图](app/agent/graph.py) 逐步执行，[审批模块](app/agent/approvals.py) 记录人工决策。
+
+- **发起任务**时，先在 MySQL 登记唯一线程编号。重复编号会触发冲突，避免重复执行已开始的任务。
+- **查询预算**失败时，读取操作最多尝试三次。仍然失败就终止任务，不会把缺失预算当成零元处理。
+- **超额挂起**时，审批记录落库后才通知审批人。恢复时会重放当前节点，因此只在首次创建待办时发送通知。
+- **执行建单**时只尝试一次。若网络超时导致结果不确定，先查询订单和执行轨迹，再决定是否重新申请。
+
+## 接口速查
+
+默认业务前缀为 `/api/v1`。下表省略此前缀，健康探针和指标接口直接位于根路径。
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `POST /kb/documents/file` | 用表单字段 `file`、`title`、`doc_type` 上传文件，支持有文本层的 PDF、DOCX、Markdown 和 TXT |
+| `GET /kb/search` | 指定 `query` 和可选的 `top_k`，独立检查检索结果 |
+| `POST /chat/sessions` | 创建会话并取得 `session_id` |
+| `POST /chat/messages` | 使用同一用户标识和会话编号提交问题 |
+| `POST /agent/run` | 发起一次任务，省略 `thread_id` 时服务端自动生成 |
+| `GET /agent/runs` | 查看最近任务与执行轨迹 |
+| `GET /agent/approvals?status=pending` | 列出超预算待办 |
+| `POST /agent/approvals/{thread_id}/decision` | 提交 `approved` 或 `rejected` 决定 |
+| `GET /erp/orders/{order_no}` | 核对订单金额和状态 |
+| `GET /tools` | 查看 HTTP 可调用的工具 |
+
+下面的 Bash 示例可验证任务入口。它只执行部门统计，不会创建采购订单。
+
+```bash
+curl -sS http://127.0.0.1:8000/api/v1/agent/run \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"统计一下各部门的采购单总数"}'
+```
+
+## 配置与排查
+
+默认值见 [配置源码](app/core/config.py)，本地覆盖项可参考 [.env.example](.env.example)。修改后重启相应进程。不要把含密钥的 `.env` 提交到仓库。
+
+| 环境变量 | 默认值 | 作用 |
+| --- | --- | --- |
+| `FLOWPILOT_EMBEDDING_PROVIDER` | `hashing` | 选择本地向量或兼容的嵌入服务 |
+| `FLOWPILOT_EMBEDDING_DIM` | `1024` | 需与数据库向量列维度一致 |
+| `FLOWPILOT_MIN_LEXICAL_COVERAGE` | `0.15` | 检索证据的最低词法覆盖率 |
+| `FLOWPILOT_VECTOR_REFUSAL_THRESHOLD` | `0.45` | 无词项命中时的向量阈值 |
+| `FLOWPILOT_SEMANTIC_CACHE_THRESHOLD` | `0.92` | 复用聊天回答所需的相似度 |
+| `FLOWPILOT_RATE_LIMIT_PER_MINUTE` | `60` | 聊天消息每个来源 IP 的分钟配额 |
+| `NEXT_PUBLIC_API_BASE` | `http://127.0.0.1:8000` | 前端构建时使用的后端地址，不含业务前缀 |
+
+## 常见问题
+
+| 现象 | 排查顺序 |
+| --- | --- |
+| 页面能打开，统计为空 | 检查 `/readyz`、`docker compose ps` 和两个库的迁移版本。空库本身也可能没有记录 |
+| 采购提示找不到预算 | 确认已执行预算初始化，核对部门名称，使用 `GET /api/v1/erp/budgets/{department}` 查询 |
+| 上传 PDF 后没有分块 | 检查文字能否复制。仅含扫描图片的 PDF 需要先提取文字 |
+| 审批返回 409 | 核对是否已决策、服务是否重启、请求是否到达原进程。重新提交决定不能恢复丢失的内存断点 |
+| 收到 429 | 按响应中的 `Retry-After` 等待，再检查调用频率 |
+| 看不到审批通知 | 确认 Celery worker 已运行，定时检查还需 beat。演示通知写入日志，不会发真实邮件 |
+
+## 运行边界
+
+- 这是本地演示项目。对话页提供带引用的文档摘录，提交采购请使用「Agent 运行」。意图、参数和计划由规则识别，建议按页面示例输入。模拟 ERP 的预算为演示快照，订单不会自动扣减额度。
+- 仅在可信环境使用。用户标识用于区分会话，尚未接入身份认证和角色授权。Compose 端口默认只绑定本机。请勿将演示 API 直接暴露到公网。
+- 每次发起任务使用新的 `thread_id`，重复提交返回 409。审批记录存入 MySQL，执行断点保存在进程内存中。请用单进程运行并在重启前处理待审批项。断点缺失时返回 409，保留待审批状态。
+- HTTP 不开放自定义 SQL 和 Python。MCP 默认提供四个 ERP 工具和只读 SQL。只有在隔离的可信环境中才可设置 `FLOWPILOT_ENABLE_MCP_PYTHON=1` 启用本机 Python 执行，子进程可访问宿主机资源。
 
 ## 测试 · 评测 · 压测
 
@@ -142,22 +256,36 @@ flowpilot/
 └── .github/workflows/ci.yml   # lint + 单测 + 集成 + 前端 build
 ```
 
-## 值得一看的工程决策
+## 开发预览
 
-- **拒答门控用词法覆盖率而非余弦**：短查询（"年假有多少天"）单义词元全命中即放行，长域外问题（"…医院证明"）靠单词元偶然碰撞骗不过覆盖率——两类错误的判别信号不同。
-- **预算不进工具参数**：`query_budget` 的结果只留在 trace 里，reviewer 从 trace 读——工具参数保持纯净，预算查询失败即停止执行。
-- **interrupt 即审计语义**：挂起运行落库为 `needs_human`（而非 running），与审批中心状态机一致；重复决策在 DB 层抛冲突。
-- **评测目标是生产代码路径**：evals 直接打 `rag.service.search` / `agent.graph.run_agent`，不用 test double；黄金集满分不是刷分，阈值门禁的价值在防回归。
-- **Tracer 永不破坏主流程**：所有埋点方法吞异常，Langfuse 挂掉只是丢 trace，不是 500。
-- **MCP 与 Agent 共用工具实现**：工具调用通过注册表审计，审计写入失败时记录警告。
+> 下表展示包含媒体扩展的开发版本。当前默认分支已有知识库文件上传 API，前端文件选择、回答导出、图片、视频与语音功能尚未随代码发布。仅在包含对应源码和 `media` 依赖组的版本使用以下步骤。
 
-## 路线图
+| 信息类型 | 输入 | 输出 |
+| --- | --- | --- |
+| 文本 | 对话提问、Agent 任务、知识库粘贴 | 屏幕文字、引用、运行轨迹 |
+| 文档 | 知识库支持 PDF 文本层、DOCX 正文和表格、UTF-8 TXT 与 Markdown，每份最多 10 MiB | 对话和 Agent 的单条回答可下载 DOCX、TXT，或通过浏览器打印另存 PDF |
+| 图片 | JPEG、PNG、WebP，本地 OCR 或选配视觉模型 | 识别文本或画面回答，不生成图片 |
+| 视频 | MP4、WebM 采样画面，不含音轨 | 分帧文字或视觉回答，不生成视频 |
+| 语音 | 浏览器普通话听写，可编辑草稿 | 浏览器朗读回答，可停止，不生成音频文件 |
 
-- [x] R1 工程底座 · R2 RAG 链路 · R3a 无 LLM 对话闭环 · R4 MCP 工具层
-- [x] R5 多 Agent 编排 · R6 HITL 审批流 + Celery
-- [x] R7 评测体系 · R8 可观测 + 压测 · R9 前端管理台
-- [ ] R3b LLM 接入（LLM Planner / 查询改写 / 生成式回答；`LLMJudge`、`IntentClassifier`、`Planner` 协议均已预留插槽）
+在「知识库」选择文件后点「入库」，再在「对话演示」中提问。导出的是当前回答，原始文件的排版和插图不会随回答导出。加密 PDF 需先解密，扫描件可先对截图进行文字识别。暂不直接解析旧版 DOC、Excel 或 PowerPoint。
+
+### 图片、视频与语音
+
+在「对话演示」新建会话，选择「添加图片 / 视频」。首次安装请执行 `pip install -e ".[dev,media]"`。不安装媒体扩展时，纯文字功能仍可使用。
+
+- **本地提取文字**使用 RapidOCR 识别截图、票据和视频中的文字。可以将结果填回提问框，核对金额、姓名和编号之后手动提问。
+- **视觉问答**需要配置支持多图片的 Chat Completions 接口。在本地环境设置 `FLOWPILOT_VISION_URL`（完整接口地址）、`FLOWPILOT_VISION_MODEL` 和按需设置的 `FLOWPILOT_VISION_KEY`。默认关闭，启用后用户确认才发送采样图片和问题。外部服务可能收费，勿上传未获授权的资料。
+- 支持 JPEG、PNG、WebP 和浏览器可解码的 MP4、WebM，最大 50 MiB。视频最长两分钟，最多均匀采样 6 帧，不解析音轨，可能遗漏短暂动作。每帧长边不超过 1280 像素，压缩后最多 1 MiB。历史只保存问题和回答，后续看图追问需重新附图。
+- **语音输入**通过浏览器普通话听写生成草稿，不自动提交。仅在支持该接口且允许麦克风访问的浏览器中使用，识别服务可能联网。当前不支持上传录音文件。
+- **朗读回答**可在对话和 Agent 最终结果中手动播放或停止。中文音色和可用性取决于设备与浏览器。
+
+## 开发与验证
+
+[持续集成工作流](.github/workflows/ci.yml) 在推送到主分支或提交拉取请求时执行检查。后端先运行 Ruff、单元测试和离线意图评测，再启动一次性中间件、执行迁移和集成测试。前端单独安装锁定依赖并构建。
+
+建议从 [采购集成测试](tests/test_integration_agent.py)、[审批恢复测试](tests/test_integration_hitl.py) 和 [回归测试](tests/test_regressions.py) 开始阅读。修改检索策略时，再看 [评测入口](evals/runner.py) 如何比较质量阈值与历史基线。
 
 ## License
 
-MIT
+本项目使用 [MIT 许可证](LICENSE)。
